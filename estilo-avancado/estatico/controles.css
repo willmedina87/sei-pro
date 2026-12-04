@@ -282,9 +282,12 @@
 @media screen {
   :root[data-spro-tema-ativo][data-spro-papel] {
     background-color: var(--spro-pagina);
+    overflow-x: hidden;
+    overflow-y: auto;
   }
   :root[data-spro-tema-ativo][data-spro-papel] body {
     box-sizing: border-box;
+    width: auto;
     max-width: 940px;
     margin: 52px auto 28px;
     padding: 40px 56px;
