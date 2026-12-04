@@ -1507,10 +1507,15 @@ ${t.join(`
     max-width: 940px;
     margin: 52px auto 28px;
     padding: 40px 56px;
+    overflow-x: auto;
     background-color: var(--spro-fundo);
     border: 1px solid var(--spro-borda);
     border-radius: var(--spro-raio-g);
     box-shadow: var(--spro-sombra-2);
+  }
+  :root[data-spro-tema-ativo][data-spro-papel] body table {
+    max-width: 100%;
+    box-sizing: border-box;
   }
   :root[data-spro-tema-ativo][data-spro-papel][data-spro-papel-largo] body {
     max-width: none;
