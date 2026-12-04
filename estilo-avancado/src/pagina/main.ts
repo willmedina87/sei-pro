@@ -15,6 +15,7 @@ import { aplicarTema } from "./aplicar";
 import { gravarCache, lerCache } from "./cache";
 import { iniciarDicas } from "./dicas";
 import { iniciarRemapeamento } from "./documentos";
+import { iniciarAgrupamentoBarraEditor } from "./editor";
 import { iniciarBotaoLargura, iniciarLarguraDoPapel } from "./largura";
 import { abrirModalAparencia } from "./modal";
 import { iniciarNavbarCompacta } from "./navbar";
@@ -40,9 +41,11 @@ if (!global.__seiProEstilo2) {
   // Telas que so mostram o corpo de um documento (leitura): so la o remapeamento de cores roda.
   // O editor e a edicao ficam de fora: o que ele grava nao pode carregar cor adaptada.
   const ehDocumentoDeLeitura = /[?&]acao=(documento_visualizar|documento_imprimir_web)\b/.test(location.search);
+  const ehEditor = /[?&]acao=(editor_montar|texto_padrao_interno_alterar|texto_padrao_interno_cadastrar|documento_modelo)\b/.test(location.search);
   let pararRemapeamento: (() => void) | null = null;
   let pararDicas: (() => void) | null = null;
   let pararRespiro: (() => void) | null = null;
+  let pararBarraEditor: (() => void) | null = null;
   // A tela que embute o documento (e tem "Abrir documento em nova aba"): so ela ganha o botao de largura.
   const ehTelaDeVisualizacao = /[?&]acao=arvore_visualizar\b/.test(location.search);
   let pararNavbar: (() => void) | null = null;
@@ -69,6 +72,11 @@ if (!global.__seiProEstilo2) {
     else if (!cfg.ativo && pararRespiro) {
       pararRespiro();
       pararRespiro = null;
+    }
+    if (cfg.ativo && ehEditor && !pararBarraEditor) pararBarraEditor = iniciarAgrupamentoBarraEditor(document);
+    else if ((!cfg.ativo || !ehEditor) && pararBarraEditor) {
+      pararBarraEditor();
+      pararBarraEditor = null;
     }
     // Largura do documento (papel estreito ou total): o documento aplica; a tela de fora tem o botão.
     if (cfg.ativo && ehDocumentoDeLeitura && !pararLargura) pararLargura = iniciarLarguraDoPapel(document, localStorage);

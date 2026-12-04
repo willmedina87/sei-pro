@@ -22,42 +22,99 @@
   padding: 6px 12px;
 }
 
-/* Barra flutuante em capsula suave (Opcao A) */
+/* Barra flutuante com containers em pilula separados por finalidade */
 :root[data-spro-tema-ativo] .ck.ck-toolbar {
-  background: var(--spro-destaque-suave);
-  border: 1px solid var(--spro-borda);
-  border-radius: 24px;
-  padding: 6px 12px;
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--spro-texto) 7%, transparent);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 2px 0;
+  box-shadow: none;
 }
 
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items {
   display: flex;
   flex-wrap: wrap;
-  row-gap: 4px;
-  column-gap: 2px;
+  row-gap: 8px;
+  column-gap: 0;
   align-items: center;
 }
 
-:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > * {
+/* Separadores viram o espacamento limpo entre os containers por finalidade */
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-toolbar__separator {
+  width: 8px;
+  min-width: 8px;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  border: 0;
   flex-shrink: 0;
 }
 
-:root[data-spro-tema-ativo] .ck.ck-toolbar .ck-toolbar__separator {
-  width: 1px;
-  min-width: 1px;
-  height: 18px;
-  margin: 0 4px;
-  background: var(--spro-borda-forte);
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-toolbar__separator.spro-tb-sep-oculto {
+  display: none;
 }
 
-/* Botoes da toolbar (escopo estrito: nunca afeta botoes dentro de .ck-dropdown__panel) */
-:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-button,
+/* Cada item direto visivel compoe a superficie do container em pilula */
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > :not(.ck-toolbar__separator):not(.divAlignText):not(.divQuickTable) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  background: var(--spro-fundo);
+  border-top: 1px solid var(--spro-borda);
+  border-bottom: 1px solid var(--spro-borda);
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+  box-shadow: 0 2px 4px -2px color-mix(in srgb, var(--spro-texto) 14%, transparent);
+  flex-shrink: 0;
+}
+
+/* Extremidade esquerda do container (fallback CSS puro + marcacao com quebra de linha) */
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items:not([data-spro-tb-agrupada]) > :not(.ck-toolbar__separator):not(.divAlignText):not(.divQuickTable):first-child,
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items:not([data-spro-tb-agrupada]) > .ck-toolbar__separator + :not(.ck-toolbar__separator):not(.divAlignText):not(.divQuickTable),
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .spro-tb-inicio {
+  border-left: 1px solid var(--spro-borda);
+  border-top-left-radius: 999px;
+  border-bottom-left-radius: 999px;
+  padding-left: 8px;
+}
+
+/* Extremidade direita do container (fallback CSS puro + marcacao com quebra de linha) */
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items:not([data-spro-tb-agrupada]) > :not(.ck-toolbar__separator):not(.divAlignText):not(.divQuickTable):last-child,
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items:not([data-spro-tb-agrupada]) > :not(.ck-toolbar__separator):not(.divAlignText):not(.divQuickTable):has(+ .ck-toolbar__separator),
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .spro-tb-fim {
+  border-right: 1px solid var(--spro-borda);
+  border-top-right-radius: 999px;
+  border-bottom-right-radius: 999px;
+  padding-right: 8px;
+}
+
+/* Botoes diretos dentro do container */
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-button {
+  min-width: 32px;
+  padding-left: 6px;
+  padding-right: 6px;
+  color: var(--spro-texto);
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-button.ck-button_with-text {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* Botoes internos de dropdown, upload de imagem e splitbutton (escopo estrito: nunca afeta .ck-dropdown__panel) */
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-dropdown > .ck-dropdown__button,
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-file-dialog-button > .ck-button,
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-splitbutton > .ck-splitbutton__action {
-  min-height: 30px;
-  min-width: 30px;
+  min-height: 28px;
+  height: 28px;
+  min-width: 28px;
   padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -66,26 +123,20 @@
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-dropdown > .ck-dropdown__button,
-:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-button.ck-button_with-text {
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-dropdown > .ck-dropdown__button {
   border-radius: 14px;
   padding: 0 8px;
 }
 
-/* Splitbuttons (listas, etc.): acao + seta compacta formando uma pilula unica */
-:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-splitbutton {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-}
-
+/* Splitbuttons (listas, etc.): acao + seta compacta dentro do container */
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-splitbutton > .ck-splitbutton__action {
   border-radius: 999px 0 0 999px;
   padding: 0 5px 0 7px;
 }
 
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-splitbutton > .ck-splitbutton__arrow {
-  min-height: 30px;
+  min-height: 28px;
+  height: 28px;
   min-width: 16px;
   padding: 0 4px 0 2px;
   border: 1px solid transparent;
@@ -95,7 +146,13 @@
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-button:not(.ck-disabled):hover,
+/* Hover: botoes diretos preservam a moldura do container via inset */
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-button:not(.ck-disabled):hover {
+  background: var(--spro-fundo-3);
+  color: var(--spro-texto);
+  box-shadow: inset 0 0 0 3px var(--spro-fundo), 0 2px 4px -2px color-mix(in srgb, var(--spro-texto) 14%, transparent);
+}
+
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-dropdown > .ck-dropdown__button:not(.ck-disabled):hover,
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-file-dialog-button > .ck-button:not(.ck-disabled):hover,
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-splitbutton > .ck-button:not(.ck-disabled):hover {
@@ -104,7 +161,12 @@
   box-shadow: none;
 }
 
-:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-button:is(.ck-on, .cke_button_on, [aria-pressed="true"]),
+:root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-button:is(.ck-on, .cke_button_on, [aria-pressed="true"]) {
+  background: var(--spro-destaque-medio);
+  color: var(--spro-destaque);
+  box-shadow: inset 0 0 0 3px var(--spro-fundo), 0 2px 4px -2px color-mix(in srgb, var(--spro-texto) 14%, transparent);
+}
+
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-dropdown > .ck-dropdown__button.ck-on,
 :root[data-spro-tema-ativo] .ck.ck-toolbar > .ck-toolbar__items > .ck-splitbutton > .ck-button.ck-on {
   background: var(--spro-destaque-medio);
@@ -187,15 +249,24 @@
   box-shadow: 0 2px 10px color-mix(in srgb, var(--spro-texto) 6%, transparent);
 }
 
-/* --- CKEditor 4 (SEI 4): acabamento editorial coerente --- */
+/* --- CKEditor 4 (SEI 4): containers por finalidade em pilula --- */
 :root[data-spro-tema-ativo] .cke_top {
+  background: var(--spro-pagina);
+  border-bottom: 1px solid var(--spro-borda);
   padding: 6px 10px;
+}
+
+:root[data-spro-tema-ativo] .cke_toolbar {
+  margin: 0 6px 6px 0;
 }
 
 :root[data-spro-tema-ativo] .cke_toolgroup,
 :root[data-spro-tema-ativo] .cke_combo_button {
-  border-radius: 16px;
-  padding: 1px 4px;
+  background: var(--spro-fundo);
+  border: 1px solid var(--spro-borda);
+  border-radius: 999px;
+  padding: 2px 6px;
+  box-shadow: 0 2px 4px -2px color-mix(in srgb, var(--spro-texto) 14%, transparent);
 }
 
 :root[data-spro-tema-ativo] a.cke_button {

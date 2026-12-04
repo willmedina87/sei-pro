@@ -10285,20 +10285,414 @@ function setDataDocs(htmlArvore, id_procedimento) {
     });
     return listDocs;
 }
+function escHtmlCapaPro(valor) {
+    return String(valor == null ? '' : valor)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+function parseDataCapaPro(str) {
+    if (!str) return null;
+    var texto = String(str).trim();
+    var mBr = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(texto);
+    if (mBr) {
+        return new Date(Number(mBr[3]), Number(mBr[2]) - 1, Number(mBr[1]), Number(mBr[4] || 0), Number(mBr[5] || 0), Number(mBr[6] || 0));
+    }
+    var mIso = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(texto);
+    if (mIso) {
+        return new Date(Number(mIso[1]), Number(mIso[2]) - 1, Number(mIso[3]), Number(mIso[4] || 0), Number(mIso[5] || 0), Number(mIso[6] || 0));
+    }
+    return null;
+}
+function formatarDataBrCapaPro(dt) {
+    if (!dt || isNaN(dt.getTime())) return '';
+    var d = String(dt.getDate()).padStart(2, '0');
+    var m = String(dt.getMonth() + 1).padStart(2, '0');
+    return d + '/' + m + '/' + dt.getFullYear();
+}
+function formatarDiasCapaPro(ms) {
+    var dias = Math.max(0, Math.floor(ms / 86400000));
+    if (dias < 60) return dias + ' d';
+    if (dias < 365) {
+        var meses = Math.floor(dias / 30);
+        var restoD = dias % 30;
+        return restoD ? (meses + ' m ' + restoD + ' d') : (meses + ' m');
+    }
+    var anos = Math.floor(dias / 365);
+    var restoM = Math.floor((dias % 365) / 30);
+    return restoM ? (anos + ' a ' + restoM + ' m') : (anos + ' a');
+}
+function coletarMetricasArvoreCapaPro(ifrArvore, id_procedimento, dadosProcessoP) {
+    var res = {
+        total: 0,
+        internos: 0,
+        externos: 0,
+        assinados: 0,
+        pctAssinados: 0,
+        cancelados: 0,
+        sigilosos: 0,
+        restritos: 0,
+        pastas: 0
+    };
+    if (ifrArvore && ifrArvore.length) {
+        var pastasA = ifrArvore.find('a[id^="anchorPASTA"]').length;
+        var pastasD = ifrArvore.find('div[id^="divPASTA"]').length;
+        res.pastas = pastasA || pastasD || 0;
+
+        var vistos = {};
+        var idProcStr = String(id_procedimento || '');
+        ifrArvore.find('#divArvore a[id^="anchor"]').each(function () {
+            var idAttr = this.id || '';
+            var m = /^anchor(\d+)$/.exec(idAttr);
+            if (!m) return;
+            var docId = m[1];
+            if (docId === idProcStr || vistos[docId]) return;
+            var $a = $(this);
+            if (!$a.hasClass('infraArvoreNo') && $a.attr('target') !== 'ifrVisualizacao') return;
+            vistos[docId] = true;
+            res.total++;
+
+            var iconeSrc = ifrArvore.find('#icon' + docId).attr('src') || '';
+            var titulo = $a.attr('title') || '';
+            var cancelado = /cancelad/i.test(iconeSrc) || /cancelad/i.test(titulo) || $a.hasClass('infraArvoreNoCancelado');
+            if (cancelado) res.cancelados++;
+
+            var interno = /documento_(interno|circular|formulario)|email/i.test(iconeSrc);
+            if (interno) res.internos++;
+            else res.externos++;
+
+            if (ifrArvore.find('#anchorA' + docId).length > 0) res.assinados++;
+
+            var naSrc = ifrArvore.find('#anchorNA' + docId + ' img').attr('src') || '';
+            if (/_sigiloso/i.test(naSrc)) res.sigilosos++;
+            else if (/_restrito/i.test(naSrc)) res.restritos++;
+        });
+    }
+    if (res.total === 0 && dadosProcessoP && Array.isArray(dadosProcessoP.listDocumentos) && dadosProcessoP.listDocumentos.length) {
+        dadosProcessoP.listDocumentos.forEach(function (doc) {
+            if (!doc) return;
+            res.total++;
+            if (doc.externo) res.externos++;
+            else res.internos++;
+            if (doc.assinado) res.assinados++;
+            if (doc.cancelado) res.cancelados++;
+        });
+    }
+    res.pctAssinados = res.total > 0 ? Math.round((res.assinados / res.total) * 100) : 0;
+    return res;
+}
+function coletarMetricasTramitacaoCapaPro(prop, dadosProcessoP, htmlInfoProc) {
+    var agora = new Date();
+    var la = dadosProcessoP && dadosProcessoP.listAndamento ? dadosProcessoP.listAndamento : null;
+    var andamento = (la && Array.isArray(la.andamento)) ? la.andamento : [];
+    var historicoPronto = !!(la && la.historico_completo && andamento.length > 0);
+
+    var out = {
+        historicoPronto: historicoPronto,
+        unidades: null,
+        tramitacoes: null,
+        tempoTotal: null,
+        tempoTotalSub: '',
+        naUnidade: null,
+        naUnidadeSub: ''
+    };
+
+    var dtAutuacao = prop && prop.hdnDtaGeracao ? parseDataCapaPro(prop.hdnDtaGeracao) : null;
+
+    if (historicoPronto) {
+        var mapaUnid = {};
+        var qtdUnid = 0;
+        var qtdTram = 0;
+        var dtMaisAntiga = dtAutuacao;
+
+        for (var i = 0; i < andamento.length; i++) {
+            var item = andamento[i];
+            if (!item) continue;
+            var u = String(item.unidade || '').trim();
+            if (u && !mapaUnid[u]) {
+                mapaUnid[u] = true;
+                qtdUnid++;
+            }
+            var desc = String(item.descricao || '');
+            if (/recebido|remetido|reaberto|conclus[a\u00E3]o|gerado/i.test(desc)) qtdTram++;
+            var dtItem = parseDataCapaPro(item.datahora);
+            if (dtItem && (!dtMaisAntiga || dtItem.getTime() < dtMaisAntiga.getTime())) {
+                dtMaisAntiga = dtItem;
+            }
+        }
+        out.unidades = qtdUnid;
+        out.tramitacoes = qtdTram || andamento.length;
+        if (dtMaisAntiga) {
+            out.tempoTotal = formatarDiasCapaPro(agora.getTime() - dtMaisAntiga.getTime());
+            out.tempoTotalSub = 'desde ' + formatarDataBrCapaPro(dtMaisAntiga);
+        }
+    }
+
+    var siglaAtual = '';
+    try {
+        if (typeof siglaUnidadeAtual !== 'undefined' && siglaUnidadeAtual) siglaAtual = String(siglaUnidadeAtual).trim().toUpperCase();
+        else if ($('#lnkInfraUnidade').length) siglaAtual = $('#lnkInfraUnidade').text().trim().toUpperCase();
+    } catch (e) {}
+
+    var dtEntradaUnidade = null;
+    if (andamento.length > 0 && siglaAtual) {
+        var dtFallbackUnid = null;
+        for (var j = 0; j < andamento.length; j++) {
+            var ev = andamento[j];
+            if (!ev) continue;
+            if (String(ev.unidade || '').trim().toUpperCase() !== siglaAtual) continue;
+            var dtEv = parseDataCapaPro(ev.datahora);
+            if (!dtEv) continue;
+            if (!dtFallbackUnid || dtEv.getTime() > dtFallbackUnid.getTime()) dtFallbackUnid = dtEv;
+            if (/recebido|reaberto|gerado/i.test(String(ev.descricao || ''))) {
+                if (!dtEntradaUnidade || dtEv.getTime() > dtEntradaUnidade.getTime()) dtEntradaUnidade = dtEv;
+            }
+        }
+        if (!dtEntradaUnidade) dtEntradaUnidade = dtFallbackUnid;
+    }
+    if (!dtEntradaUnidade && dtAutuacao && /aberto somente na unidade/i.test(String(htmlInfoProc || ''))) {
+        dtEntradaUnidade = dtAutuacao;
+    }
+    if (dtEntradaUnidade) {
+        out.naUnidade = formatarDiasCapaPro(agora.getTime() - dtEntradaUnidade.getTime());
+        out.naUnidadeSub = 'desde ' + formatarDataBrCapaPro(dtEntradaUnidade);
+    }
+
+    return out;
+}
+function injetarCssCapaPro(ifrVisualizacao) {
+    if (!ifrVisualizacao || !ifrVisualizacao.length) return;
+    var css = '' +
+        'div#capaProcessoPro.spro-capa-moderna {' +
+        '  display: block; width: 100%; max-width: 1120px; box-sizing: border-box;' +
+        '  margin: 0; padding: 14px 20px 26px; border: 0; background: transparent;' +
+        '  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;' +
+        '  color: var(--spro-texto, #1f2937); font-size: 13px; line-height: 1.45;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna * { box-sizing: border-box; }' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-grade {' +
+        '  display: grid; grid-template-columns: repeat(6, minmax(112px, 1fr));' +
+        '  gap: 8px; margin-bottom: 8px;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-grade-tram {' +
+        '  grid-template-columns: repeat(6, minmax(112px, 1fr));' +
+        '  margin-bottom: 14px;' +
+        '}' +
+        '@media (max-width: 900px) {' +
+        '  div#capaProcessoPro.spro-capa-moderna .spro-kpi-grade,' +
+        '  div#capaProcessoPro.spro-capa-moderna .spro-kpi-grade-tram {' +
+        '    grid-template-columns: repeat(3, minmax(112px, 1fr));' +
+        '  }' +
+        '}' +
+        '@media (max-width: 560px) {' +
+        '  div#capaProcessoPro.spro-capa-moderna .spro-kpi-grade,' +
+        '  div#capaProcessoPro.spro-capa-moderna .spro-kpi-grade-tram {' +
+        '    grid-template-columns: repeat(2, minmax(110px, 1fr));' +
+        '  }' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-card {' +
+        '  background: var(--spro-fundo, #ffffff);' +
+        '  border: 1px solid var(--spro-borda, #e5e7eb);' +
+        '  border-radius: 10px; padding: 10px 12px;' +
+        '  display: flex; flex-direction: column; justify-content: flex-start; gap: 3px;' +
+        '  min-height: 76px; transition: border-color .15s ease, background-color .15s ease;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-card.spro-kpi-clicavel {' +
+        '  cursor: pointer;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-card.spro-kpi-clicavel:hover {' +
+        '  background: var(--spro-destaque-suave, rgba(37, 99, 235, 0.06));' +
+        '  border-style: dashed; border-color: var(--spro-destaque, #2563eb);' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-rotulo {' +
+        '  font-size: 11px; font-weight: 500; color: var(--spro-suave, #6b7280);' +
+        '  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-valor {' +
+        '  font-size: 18px; font-weight: 700; line-height: 1.2;' +
+        '  color: var(--spro-texto, #111827);' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-sub {' +
+        '  font-size: 11px; color: var(--spro-suave, #6b7280); line-height: 1.25;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-kpi-calc {' +
+        '  font-size: 11.5px; font-weight: 600; color: var(--spro-destaque, #2563eb);' +
+        '  text-decoration: none; margin-top: 2px; display: inline-block;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-acoes {' +
+        '  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;' +
+        '  margin: 4px 0 14px;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-btn-hist {' +
+        '  display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px;' +
+        '  border-radius: 8px; border: 0; background: transparent; cursor: pointer;' +
+        '  color: var(--spro-destaque, #2563eb); font-size: 12.5px; font-weight: 500;' +
+        '  text-decoration: none; transition: background-color .14s ease;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-btn-hist:hover {' +
+        '  background: var(--spro-destaque-suave, rgba(37, 99, 235, 0.08));' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-btn-resumo {' +
+        '  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;' +
+        '  border-radius: 8px; border: 1px solid var(--spro-borda-forte, #d1d5db);' +
+        '  background: var(--spro-fundo, #ffffff); color: var(--spro-texto, #1f2937);' +
+        '  font-size: 12.5px; font-weight: 500; cursor: pointer;' +
+        '  transition: background-color .14s ease, border-color .14s ease;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-btn-resumo:hover {' +
+        '  background: var(--spro-fundo-3, #f3f4f6);' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-corpo {' +
+        '  display: flex; align-items: flex-start; gap: 28px;' +
+        '}' +
+        '@media (max-width: 780px) {' +
+        '  div#capaProcessoPro.spro-capa-moderna .spro-capa-corpo { flex-direction: column; }' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-dados {' +
+        '  flex: 1 1 auto; min-width: 0;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-linha {' +
+        '  display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 12px;' +
+        '  align-items: baseline; padding: 9px 4px;' +
+        '  border-bottom: 1px solid var(--spro-borda, #eceff3);' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-linha:last-child { border-bottom: 0; }' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-rotulo {' +
+        '  display: inline-flex; align-items: center; gap: 8px;' +
+        '  color: var(--spro-suave, #6b7280); font-size: 12.5px; font-weight: 500;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-rotulo i {' +
+        '  width: 15px; text-align: center; color: var(--spro-suave, #9ca3af); font-size: 12.5px;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-valor {' +
+        '  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;' +
+        '  color: var(--spro-texto, #111827); font-size: 13px; word-break: break-word;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-valor-col {' +
+        '  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-link {' +
+        '  color: var(--spro-texto, #111827); text-decoration: none; cursor: pointer;' +
+        '  padding: 2px 5px; margin: -2px -5px; border-radius: 6px; display: inline-flex;' +
+        '  align-items: center; gap: 5px; transition: background-color .14s ease;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-link:hover {' +
+        '  background: var(--spro-fundo-3, #f3f4f6);' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-proto { font-weight: 700; }' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-vazio {' +
+        '  color: var(--spro-suave, #9ca3af); font-style: normal;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-ic-btn {' +
+        '  display: inline-flex; align-items: center; justify-content: center;' +
+        '  width: 24px; height: 24px; border: 0; border-radius: 6px;' +
+        '  background: transparent; color: var(--spro-suave, #9ca3af); cursor: pointer;' +
+        '  font-size: 11.5px; transition: background-color .14s ease, color .14s ease;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-ic-btn:hover {' +
+        '  background: var(--spro-fundo-3, #f3f4f6); color: var(--spro-texto, #1f2937);' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-capa-lateral {' +
+        '  flex: 0 0 216px; width: 216px; display: flex; flex-direction: column;' +
+        '  align-items: center; gap: 10px; padding-top: 4px;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .qrcapa {' +
+        '  text-align: center; margin: 0; padding: 8px; border-radius: 10px;' +
+        '  background: #ffffff; border: 1px solid var(--spro-borda, #e5e7eb); line-height: 0;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .qrcapa img { display: block; border-radius: 4px; }' +
+        'div#capaProcessoPro.spro-capa-moderna .spro-qr-legenda {' +
+        '  font-size: 11.5px; color: var(--spro-suave, #6b7280); text-align: center; line-height: 1.35;' +
+        '}' +
+        'div#capaProcessoPro.spro-capa-moderna .infocapa {' +
+        '  width: 100%; font-size: 12px; line-height: 1.45; margin: 4px 0 0 !important;' +
+        '  padding: 10px 12px; border-radius: 10px;' +
+        '  background: var(--spro-fundo-2, #f9fafb);' +
+        '  border: 1px solid var(--spro-borda, #e5e7eb);' +
+        '  color: var(--spro-texto, #374151);' +
+        '}' +
+        'body.dark-mode div#capaProcessoPro.spro-capa-moderna {' +
+        '  color: #e5e7eb;' +
+        '}' +
+        'body.dark-mode div#capaProcessoPro.spro-capa-moderna .spro-kpi-card,' +
+        'body.dark-mode div#capaProcessoPro.spro-capa-moderna .spro-capa-btn-resumo {' +
+        '  background: #1f2328; border-color: #323841; color: #e5e7eb;' +
+        '}' +
+        'body.dark-mode div#capaProcessoPro.spro-capa-moderna .spro-kpi-valor,' +
+        'body.dark-mode div#capaProcessoPro.spro-capa-moderna .spro-capa-valor,' +
+        'body.dark-mode div#capaProcessoPro.spro-capa-moderna .spro-capa-link {' +
+        '  color: #f3f4f6;' +
+        '}' +
+        'body.dark-mode div#capaProcessoPro.spro-capa-moderna .spro-capa-linha {' +
+        '  border-bottom-color: #2c3138;' +
+        '}' +
+        'body.dark-mode div#capaProcessoPro.spro-capa-moderna .infocapa {' +
+        '  background: #23282e; border-color: #323841; color: #d1d5db;' +
+        '}';
+    var head = ifrVisualizacao.find('head');
+    if (head.length) {
+        head.find('#spro-capa-style').remove();
+        head.append('<style id="spro-capa-style" type="text/css">' + css + '</style>');
+    }
+}
+function calcularMetricasCapaPro(el) {
+    try {
+        var $capa = $(el).closest('#capaProcessoPro');
+        $capa.find('.spro-kpi-calc').text('Calculando...');
+    } catch (e) {}
+    var finalizado = false;
+    var concluir = function () {
+        if (finalizado) return;
+        finalizado = true;
+        setCapaProcesso(false);
+    };
+    if (typeof mergeAllAndamentosProcesso === 'function') {
+        mergeAllAndamentosProcesso(concluir);
+        setTimeout(function () {
+            if (!finalizado) {
+                try { $(el).closest('#capaProcessoPro').find('.spro-kpi-calc').text('Calcular'); } catch (e) {}
+            }
+        }, 12000);
+    }
+}
+function copiarResumoCapaPro(btn) {
+    try {
+        var $btn = $(btn);
+        var texto = $btn.closest('#capaProcessoPro').attr('data-resumo') || '';
+        if (!texto) return;
+        copyToClipboard(texto);
+        var original = $btn.html();
+        $btn.html('<i class="fas fa-check"></i> Copiado!');
+        setTimeout(function () { $btn.html(original); }, 1800);
+    } catch (e) {}
+}
+function abrirAcaoCapaPro(acao) {
+    try {
+        var $bar = $($ifrVisualizacao).contents().find('#divArvoreAcoes');
+        var $link = $bar.find('a[href*="acao=' + acao + '&"], a[href*="acao=' + acao + '"]').first();
+        if ($link.length && $link[0]) {
+            $link[0].click();
+            return true;
+        }
+    } catch (e) {}
+    return false;
+}
 function setCapaProcesso(loop = true) {
     var ifrArvore = $('#ifrArvore').contents();
     var ifrVisualizacao = isNewSEI && getSeiVersionPro() && compareVersionNumbers(getSeiVersionPro(),'4.1.0') >= 0 
                         ? $($ifrVisualizacao).contents().find($ifrArvoreHtml).contents()
-                        : $($ifrVisualizacao).contents() 
+                        : $($ifrVisualizacao).contents();
     var prop = (pullDadosProcessoSession()) ? pullDadosProcessoSession().propProcesso : dadosProcessoPro.propProcesso;
     var id_procedimento = (typeof prop !== 'undefined' && typeof prop.hdnIdProcedimento !== 'undefined') ? prop.hdnIdProcedimento : getParamsUrlPro(window.location.href).id_protocolo;
         id_procedimento = (typeof id_procedimento === 'undefined') ? getParamsUrlPro($('#ifrArvore').attr('src')).id_procedimento : id_procedimento;
     var hipoteseLegal = (typeof prop !== 'undefined' && typeof prop.rdoNivelAcesso !== 'undefined' && prop.rdoNivelAcesso == '1') ? jmespath.search(prop.selHipoteseLegal_select, "[?id=='"+prop.selHipoteseLegal+"'] | [0].name") : null;
-        hipoteseLegal = (hipoteseLegal == null) ? '' :  hipoteseLegal;
+        hipoteseLegal = (hipoteseLegal == null) ? '' : hipoteseLegal;
     var dataNivelAcesso = (typeof prop !== 'undefined' && typeof prop.rdoNivelAcesso !== 'undefined' && prop.rdoNivelAcesso == '0') ? {name: 'P\u00FAblico', icon: 'fas fa-globe-americas'} : false;
         dataNivelAcesso = (typeof prop !== 'undefined' && typeof prop.rdoNivelAcesso !== 'undefined' && prop.rdoNivelAcesso == '1') ? {name: 'Restrito: '+hipoteseLegal, icon: 'fas fa-lock'} : dataNivelAcesso;
         dataNivelAcesso = (typeof prop !== 'undefined' && typeof prop.rdoNivelAcesso !== 'undefined' && prop.rdoNivelAcesso == '2') ? {name: 'Sigiloso', icon: 'fas fa-user-slash'} : dataNivelAcesso;
-    var htmlInfoProc = ifrVisualizacao.find(divInformacao).html();
+    var htmlInfoProc = ifrVisualizacao.find(divInformacao).html() || '';
 
     var checkBlocoInterno = (typeof $('#ifrArvore')[0] !== 'undefined' && typeof $('#ifrArvore')[0].contentWindow.selectedItensPanelArvore !== 'undefined' && $.inArray("Bloco Interno",jmespath.search($('#ifrArvore')[0].contentWindow.selectedItensPanelArvore,"[]")) !== -1) ? true : false;
     var blocoProcesso = checkBlocoInterno ? initBlocoProcessoHistorico() : false;
@@ -10313,105 +10707,209 @@ function setCapaProcesso(loop = true) {
     var linkPrazo = htmlMarcador.prazo;
     var dataMarcador = htmlMarcador.data;
 
-    var html =  '<div id="capaProcessoPro" '+(isNewSEI ? 'class="newSEI_capaProcessoPro"': '')+'>'+
-                '      <div style="float: right;max-width: 40%;">'+
-                '           <div class="qrcapa" onmouseover="return infraTooltipMostrar(\'Aponte a c\u00E2mera para abrir o processo em seu celular\');" onmouseout="return infraTooltipOcultar();"></div>'+
-                '           <div class="infocapa">'+
-                '               '+htmlInfoProc+
-                '           </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="data" style="margin: 10px 0;">'+
-                '               <a class="newLink" style="margin: 0;cursor:pointer;" onclick="parent.getJanelaProcessoPro().initGanttHistoryProc()"><i class="fas fa-history azulColor iconDadosProcesso"></i> Hist\u00F3rico de tramita\u00E7\u00E3o do processo</a> '+
-                '         </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-scroll azulColor iconDadosProcesso"></i>Processo:</div>'+
-                '         <div class="data">'+
-                (typeof prop !== 'undefined' && typeof prop.hdnProtocoloFormatado !== 'undefined' ? 
-                '               <a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+prop.hdnProtocoloFormatado+'</a> '+
-                '               <a onclick="parent.getJanelaProcessoPro().copyLinkProcesso(this)" data-id_procedimento="'+id_procedimento+'" onmouseover="return infraTooltipMostrar(\'Clique para copiar o link do processo\');" onmouseout="return infraTooltipOcultar();"><i class="fas fa-link iconDadosProcesso" style="color:#777"></i></a>' : 
-                '')+
-                '         </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-calendar-check azulColor iconDadosProcesso"></i>Data de Autua\u00E7\u00E3o:</div>'+
-                '         <div class="data">'+
-                (typeof prop !== 'undefined' && typeof prop.hdnDtaGeracao !== 'undefined' ? 
-                '               <a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+prop.hdnDtaGeracao+'</a>' : 
-                '')+
-                '           </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-inbox azulColor iconDadosProcesso"></i>Tipo do Processo:</div>'+
-                '         <div class="data">'+
-                (typeof prop !== 'undefined' && typeof prop.hdnNomeTipoProcedimento !== 'undefined' ? 
-                '               <a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+prop.hdnNomeTipoProcedimento+'</a>' : 
-                '')+
-                '           </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-comment-dots azulColor iconDadosProcesso"></i>Especifica\u00E7\u00E3o:</div>'+
-                '         <div class="data">'+
-                (typeof prop !== 'undefined' && typeof prop.txtDescricao !== 'undefined' ? 
-                '               <a class="newLink '+(prop.txtDescricao && prop.txtDescricao.toLowerCase().indexOf('(urgente)') !== -1 ? 'urgentePro' : '')+'" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+(prop.txtDescricao && prop.txtDescricao.toLowerCase().indexOf('(urgente)') !== -1 ? '<div class="urgentePro"></div>' : '')+prop.txtDescricao+'</a>' : 
-                '')+
-                '           </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-bookmark azulColor iconDadosProcesso"></i>Assuntos:</div>'+
-                '         <div class="data">'+
-                (typeof prop !== 'undefined' && typeof prop.selAssuntos !== 'undefined' ? 
-                $.map(prop.selAssuntos,function(v){ return '<a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+v+'</a>'; }).join('') : 
-                '')+
-                '           </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-users azulColor iconDadosProcesso"></i>Interessados:</div>'+
-                '         <div class="data">'+
-                (typeof prop !== 'undefined' && typeof prop.selInteressadosProcedimento !== 'undefined' ? 
-                $.map(prop.selInteressadosProcedimento,function(v){ return '<a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+v+'</a>'; }).join('') : 
-                '')+
-                '           </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="'+(dataNivelAcesso ? dataNivelAcesso.icon : 'fas fa-globe-americas')+' azulColor iconDadosProcesso"></i>N\u00EDvel de Acesso:</div>'+
-                '         <div class="data">'+
-                (dataNivelAcesso ? 
-                '               <a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+dataNivelAcesso.name+'</a>' : 
-                '')+
-                '           </div>'+
-                '      </div>'+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-tag azulColor iconDadosProcesso"></i>Marcador:</div>'+
-                '         <div class="data">'+
-                (dataMarcador ? 
-                '               <a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+iconMarcador+linkPrazo+'</a>' : 
-                '')+
-                '           </div>'+
-                '      </div>'+
-                (descBlocoInterno ? 
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-book azulColor iconDadosProcesso"></i>Bloco Interno:</div>'+
-                '         <div class="data">'+
-                '               <a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+descBlocoInterno+'</a>'+
-                '         </div>'+
-                '      </div>'+
-                '' : '')+
-                '      <div class="field">'+
-                '         <div class="label txt_cinza"><i class="fas fa-comment-dots azulColor iconDadosProcesso"></i>Observa\u00E7\u00F5es:</div>'+
-                '         <div class="data">'+
-                (typeof prop !== 'undefined' && typeof prop.txaObservacoes !== 'undefined' ? 
-                $.map(prop.txaObservacoes, function(v){ return '<div><a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+v.unidade+': '+v.observacao+'</a></div>' }).join('') :
-                // '               <a class="newLink" style="cursor:pointer;" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+prop.txtDescricao+'</a>' : 
-                '')+
-                '         </div>'+
-                '      </div>'+
-                '</div>';
+    var mArvore = coletarMetricasArvoreCapaPro(ifrArvore, id_procedimento, dadosProcessoP);
+    var mTram = coletarMetricasTramitacaoCapaPro(prop, dadosProcessoP, htmlInfoProc);
+
+    var $barAcoes = $($ifrVisualizacao).contents().find('#divArvoreAcoes');
+    var podeEditarProc = $barAcoes.find('a[href*="acao=procedimento_alterar"]').length > 0;
+    var podeEditarMarc = $barAcoes.find('a[href*="acao=andamento_marcador_gerenciar"]').length > 0;
+    var btnEditarProc = podeEditarProc
+        ? '<button type="button" class="spro-capa-ic-btn" onclick="parent.getJanelaProcessoPro().abrirAcaoCapaPro(\'procedimento_alterar\')" onmouseover="return infraTooltipMostrar(\'Alterar processo\');" onmouseout="return infraTooltipOcultar();"><i class="fas fa-pencil-alt"></i></button>'
+        : '';
+    var btnEditarMarc = podeEditarMarc
+        ? '<button type="button" class="spro-capa-ic-btn" onclick="parent.getJanelaProcessoPro().abrirAcaoCapaPro(\'andamento_marcador_gerenciar\')" onmouseover="return infraTooltipMostrar(\'Gerenciar marcador\');" onmouseout="return infraTooltipOcultar();"><i class="fas fa-pencil-alt"></i></button>'
+        : '';
+
+    var cardCalc = function (rotulo, valor, sub) {
+        if (valor !== null && valor !== undefined) {
+            return '<div class="spro-kpi-card">' +
+                '<div class="spro-kpi-rotulo">' + rotulo + '</div>' +
+                '<div class="spro-kpi-valor">' + escHtmlCapaPro(valor) + '</div>' +
+                (sub ? '<div class="spro-kpi-sub">' + escHtmlCapaPro(sub) + '</div>' : '') +
+            '</div>';
+        }
+        return '<div class="spro-kpi-card spro-kpi-clicavel" onclick="parent.getJanelaProcessoPro().calcularMetricasCapaPro(this)">' +
+            '<div class="spro-kpi-rotulo">' + rotulo + '</div>' +
+            '<div class="spro-kpi-valor">\u2014</div>' +
+            '<span class="spro-kpi-calc">Calcular</span>' +
+        '</div>';
+    };
+
+    var subRestritos = mArvore.restritos > 0 ? (mArvore.restritos + (mArvore.restritos === 1 ? ' restrito' : ' restritos')) : '';
+    var subAssinados = mArvore.total > 0 ? (mArvore.pctAssinados + '% do processo') : 'sem documentos';
+
+    var protocoloTxt = (prop && prop.hdnProtocoloFormatado) ? String(prop.hdnProtocoloFormatado) : '';
+    var dataAutuacaoTxt = (prop && prop.hdnDtaGeracao) ? String(prop.hdnDtaGeracao) : '';
+    var tipoTxt = (prop && prop.hdnNomeTipoProcedimento) ? String(prop.hdnNomeTipoProcedimento) : '';
+    var especTxt = (prop && prop.txtDescricao) ? String(prop.txtDescricao) : '';
+    var assuntosArr = (prop && Array.isArray(prop.selAssuntos)) ? prop.selAssuntos.filter(Boolean) : [];
+    var interessadosArr = (prop && Array.isArray(prop.selInteressadosProcedimento)) ? prop.selInteressadosProcedimento.filter(Boolean) : [];
+    var obsArr = (prop && Array.isArray(prop.txaObservacoes)) ? prop.txaObservacoes.filter(Boolean) : [];
+    var marcadorResumoTxt = dataMarcador ? ((dataMarcador.tag || '') + (dataMarcador.name ? ': ' + dataMarcador.name : '')).trim() : 'Sem marcador';
+
+    var linhasResumo = [
+        'Processo: ' + (protocoloTxt || '\u2014'),
+        'Data de autua\u00E7\u00E3o: ' + (dataAutuacaoTxt || '\u2014'),
+        'Tipo do processo: ' + (tipoTxt || '\u2014'),
+        'Especifica\u00E7\u00E3o: ' + (especTxt || 'Sem especifica\u00E7\u00E3o'),
+        'Assuntos: ' + (assuntosArr.length ? assuntosArr.join('; ') : 'Nenhum'),
+        'Interessados: ' + (interessadosArr.length ? interessadosArr.join('; ') : 'Nenhum'),
+        'N\u00EDvel de acesso: ' + (dataNivelAcesso ? dataNivelAcesso.name : '\u2014'),
+        'Marcador: ' + marcadorResumoTxt,
+        'Documentos: ' + mArvore.total + ' (' + mArvore.internos + ' internos / ' + mArvore.externos + ' externos, ' + mArvore.assinados + ' assinados)'
+    ];
+    if (obsArr.length) {
+        linhasResumo.push('Observa\u00E7\u00F5es: ' + obsArr.map(function (v) { return (v.unidade ? v.unidade + ': ' : '') + (v.observacao || ''); }).join(' | '));
+    }
+    var resumoTexto = linhasResumo.join('\n');
+
+    var htmlAssuntos = assuntosArr.length
+        ? '<div class="spro-capa-valor-col">' + assuntosArr.map(function (v) {
+            return '<a class="spro-capa-link" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + escHtmlCapaPro(v) + '</a>';
+          }).join('') + '</div>'
+        : '<span class="spro-capa-vazio">Nenhum</span>';
+
+    var htmlInteressados = interessadosArr.length
+        ? '<div class="spro-capa-valor-col">' + interessadosArr.map(function (v) {
+            return '<a class="spro-capa-link" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + escHtmlCapaPro(v) + '</a>';
+          }).join('') + '</div>'
+        : '<span class="spro-capa-vazio">Nenhum</span>';
+
+    var htmlObs = obsArr.length
+        ? '<div class="spro-capa-valor-col">' + obsArr.map(function (v) {
+            return '<a class="spro-capa-link" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + escHtmlCapaPro((v.unidade ? v.unidade + ': ' : '') + (v.observacao || '')) + '</a>';
+          }).join('') + '</div>'
+        : '<span class="spro-capa-vazio">Sem observa\u00E7\u00F5es</span>';
+
+    var ehUrgente = especTxt && especTxt.toLowerCase().indexOf('(urgente)') !== -1;
+
+    var html = '' +
+        '<div id="capaProcessoPro" class="spro-capa-moderna' + (isNewSEI ? ' newSEI_capaProcessoPro' : '') + '" data-resumo="' + escHtmlCapaPro(resumoTexto) + '">' +
+        '  <div class="spro-kpi-grade">' +
+        '    <div class="spro-kpi-card">' +
+        '      <div class="spro-kpi-rotulo">Documentos</div>' +
+        '      <div class="spro-kpi-valor">' + mArvore.total + '</div>' +
+        '    </div>' +
+        '    <div class="spro-kpi-card">' +
+        '      <div class="spro-kpi-rotulo">Internos e externos</div>' +
+        '      <div class="spro-kpi-valor">' + mArvore.internos + ' / ' + mArvore.externos + '</div>' +
+        '      <div class="spro-kpi-sub">gerados no SEI / anexados</div>' +
+        '    </div>' +
+        '    <div class="spro-kpi-card">' +
+        '      <div class="spro-kpi-rotulo">Assinados</div>' +
+        '      <div class="spro-kpi-valor">' + mArvore.assinados + ' de ' + mArvore.total + '</div>' +
+        '      <div class="spro-kpi-sub">' + subAssinados + '</div>' +
+        '    </div>' +
+        '    <div class="spro-kpi-card">' +
+        '      <div class="spro-kpi-rotulo">Cancelados</div>' +
+        '      <div class="spro-kpi-valor">' + mArvore.cancelados + '</div>' +
+        '    </div>' +
+        '    <div class="spro-kpi-card">' +
+        '      <div class="spro-kpi-rotulo">Sigilosos</div>' +
+        '      <div class="spro-kpi-valor">' + mArvore.sigilosos + '</div>' +
+        (subRestritos ? '      <div class="spro-kpi-sub">' + subRestritos + '</div>' : '') +
+        '    </div>' +
+        '    <div class="spro-kpi-card">' +
+        '      <div class="spro-kpi-rotulo">Pastas</div>' +
+        '      <div class="spro-kpi-valor">' + mArvore.pastas + '</div>' +
+        '    </div>' +
+        '  </div>' +
+        '  <div class="spro-kpi-grade spro-kpi-grade-tram">' +
+             cardCalc('Unidades por onde passou', mTram.unidades, '') +
+             cardCalc('Tramita\u00E7\u00F5es', mTram.tramitacoes, '') +
+             cardCalc('Tempo total', mTram.tempoTotal, mTram.tempoTotalSub) +
+             cardCalc('Na unidade atual', mTram.naUnidade, mTram.naUnidadeSub) +
+        '  </div>' +
+        '  <div class="spro-capa-acoes">' +
+        '    <a class="spro-capa-btn-hist" onclick="parent.getJanelaProcessoPro().initGanttHistoryProc()">' +
+        '      <i class="fas fa-history"></i> Hist\u00F3rico de tramita\u00E7\u00E3o do processo' +
+        '    </a>' +
+        '    <button type="button" class="spro-capa-btn-resumo" onclick="parent.getJanelaProcessoPro().copiarResumoCapaPro(this)">' +
+        '      <i class="far fa-copy"></i> Copiar resumo' +
+        '    </button>' +
+        '  </div>' +
+        '  <div class="spro-capa-corpo">' +
+        '    <div class="spro-capa-dados">' +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="far fa-folder"></i>Processo</div>' +
+        '        <div class="spro-capa-valor">' +
+        (protocoloTxt
+            ? '<a class="spro-capa-link spro-capa-proto" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + escHtmlCapaPro(protocoloTxt) + '</a>' +
+              '<button type="button" class="spro-capa-ic-btn" onclick="parent.getJanelaProcessoPro().copyLinkProcesso(this)" data-id_procedimento="' + escHtmlCapaPro(id_procedimento) + '" onmouseover="return infraTooltipMostrar(\'Clique para copiar o link do processo\');" onmouseout="return infraTooltipOcultar();"><i class="fas fa-link"></i></button>'
+            : '<span class="spro-capa-vazio">\u2014</span>') +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="far fa-calendar"></i>Data de autua\u00E7\u00E3o</div>' +
+        '        <div class="spro-capa-valor">' +
+        (dataAutuacaoTxt
+            ? '<a class="spro-capa-link" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + escHtmlCapaPro(dataAutuacaoTxt) + '</a>'
+            : '<span class="spro-capa-vazio">\u2014</span>') +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="far fa-file-alt"></i>Tipo do processo</div>' +
+        '        <div class="spro-capa-valor">' +
+        (tipoTxt
+            ? '<a class="spro-capa-link" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + escHtmlCapaPro(tipoTxt) + '</a>'
+            : '<span class="spro-capa-vazio">\u2014</span>') + btnEditarProc +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="fas fa-align-left"></i>Especifica\u00E7\u00E3o</div>' +
+        '        <div class="spro-capa-valor">' +
+        (especTxt
+            ? '<a class="spro-capa-link' + (ehUrgente ? ' urgentePro' : '') + '" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + (ehUrgente ? '<div class="urgentePro"></div>' : '') + escHtmlCapaPro(especTxt) + '</a>'
+            : '<span class="spro-capa-vazio">Sem especifica\u00E7\u00E3o</span>') + btnEditarProc +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="fas fa-tag"></i>Assuntos</div>' +
+        '        <div class="spro-capa-valor">' + htmlAssuntos + btnEditarProc + '</div>' +
+        '      </div>' +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="far fa-user"></i>Interessados</div>' +
+        '        <div class="spro-capa-valor">' + htmlInteressados + btnEditarProc + '</div>' +
+        '      </div>' +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="' + (dataNivelAcesso ? dataNivelAcesso.icon : 'fas fa-globe-americas') + '"></i>N\u00EDvel de acesso</div>' +
+        '        <div class="spro-capa-valor">' +
+        (dataNivelAcesso
+            ? '<a class="spro-capa-link" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + escHtmlCapaPro(dataNivelAcesso.name) + '</a>'
+            : '<span class="spro-capa-vazio">\u2014</span>') + btnEditarProc +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="fas fa-tag"></i>Marcador</div>' +
+        '        <div class="spro-capa-valor">' +
+        (dataMarcador
+            ? '<a class="spro-capa-link" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + iconMarcador + linkPrazo + '</a>'
+            : '<span class="spro-capa-vazio">Sem marcador</span>') + btnEditarMarc +
+        '        </div>' +
+        '      </div>' +
+        (descBlocoInterno
+            ? '<div class="spro-capa-linha">' +
+              '  <div class="spro-capa-rotulo"><i class="fas fa-book"></i>Bloco interno</div>' +
+              '  <div class="spro-capa-valor"><a class="spro-capa-link" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">' + escHtmlCapaPro(descBlocoInterno) + '</a></div>' +
+              '</div>'
+            : '') +
+        '      <div class="spro-capa-linha">' +
+        '        <div class="spro-capa-rotulo"><i class="far fa-comment-alt"></i>Observa\u00E7\u00F5es</div>' +
+        '        <div class="spro-capa-valor">' + htmlObs + btnEditarProc + '</div>' +
+        '      </div>' +
+        '    </div>' +
+        '    <div class="spro-capa-lateral">' +
+        '      <div class="qrcapa" onmouseover="return infraTooltipMostrar(\'Aponte a c\u00E2mera para abrir o processo em seu celular\');" onmouseout="return infraTooltipOcultar();"></div>' +
+        '      <div class="spro-qr-legenda">Aponte a c\u00E2mera para abrir o processo no celular</div>' +
+        (htmlInfoProc ? '      <div class="infocapa">' + htmlInfoProc + '</div>' : '') +
+        '    </div>' +
+        '  </div>' +
+        '</div>';
 
     ifrVisualizacao.find('#capaProcessoPro').remove();
 
     if (typeof prop !== 'undefined' && typeof id_procedimento !== 'undefined' && ifrArvore.find('#span'+id_procedimento).hasClass('infraArvoreNoSelecionado')) {
+        injetarCssCapaPro(ifrVisualizacao);
         ifrVisualizacao.find('#divArvoreHtml').prepend(html);
         ifrVisualizacao.find(divInformacao).hide();
         // O #divArvoreHtml vem com d-flex desde o SEI 4.1 (nao so no 5) e espreme a capa numa coluna
@@ -10430,7 +10928,7 @@ function setCapaProcesso(loop = true) {
         if (loop) {
             setTimeout(function () {
                 setCapaProcesso(false);
-            },1500);
+            }, 1500);
         }
     }
 }

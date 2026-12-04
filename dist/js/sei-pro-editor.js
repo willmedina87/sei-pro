@@ -287,6 +287,7 @@ function htmlButton(status) {
                 isNewEditor ? 'fab fa-book-spells rosaColor' : icon16baseDadosProcesso
             )
         ) +
+        (isNewEditor ? '<span class="ck ck-toolbar__separator spro-tb-sep" aria-hidden="true"></span>' : '') +
         htmlButtonPro(
             'getTinyUrlButtom',
             'tinyurl',
@@ -405,12 +406,13 @@ function htmlButton(status) {
             isNewEditor ? '' : ';background-position: 0 -168px;',
             ''
         );
+    const sepCk5 = '<span class="ck ck-toolbar__separator spro-tb-sep" aria-hidden="true"></span>';
     const blockHtmlButton = isNewEditor
-        ? htmlButton
+        ? sepCk5 + htmlButton
         : `<span class="cke_iconPro cke_toolgroup ${classStatus}" role="presentation">${htmlButton}</span>`;
 
     const htmlNewBlock = isNewEditor 
-        ? htmlButtonSigilo+htmlButtonReview+htmlButtonLegis+htmlButtonDitado+htmlButtonNewStyle
+        ? sepCk5 + [htmlButtonSigilo, htmlButtonReview, htmlButtonLegis, htmlButtonDitado, htmlButtonNewStyle].filter(Boolean).join(sepCk5)
         : `
             <span class="cke_iconPro cke_toolgroup ${classStatus}" role="presentation">
             ${htmlButtonSigilo}
@@ -465,7 +467,7 @@ function addButton(TimeOut = 9000) {
             items.first().append(htmlButton('').default);
             insertAfterOrAppend('button[data-cke-tooltip-text="Inserir tabela"]', htmlButton('').tables);
             insertAfterOrAppend('button[data-cke-tooltip-text="Lista numerada"]', htmlButton('').beforeList);
-            insertAfterOrAppend('span.ck-file-dialog-button', htmlButton('').afterImage);
+            insertAfterOrAppend('span.ck-file-dialog-button, button[data-cke-tooltip-text*="imagem" i]', htmlButton('').afterImage);
             // O grupo afterletters (Primeira Letra Maiuscula, Aumentar e Diminuir fonte) so estava
             // no ramo CK4, ancorado no botao "minuscula": no SEI 5 esses tres botoes simplesmente
             // nunca entravam na barra. A ancora equivalente no CK5 e "Transformar o texto em
@@ -475,6 +477,7 @@ function addButton(TimeOut = 9000) {
             items.first().append(htmlButton('').newBlock);
             setClickButtons();
             initFunctions();
+            try { document.dispatchEvent(new CustomEvent('spro-editor-toolbar-ready')); } catch (e) {}
         } else {
             if ( $(txaEditor).length && !$('.cke_buttonPro').length ) {
                     if ( !$('#idEditor').length ) { $(isNewEditor ? 'body' : '#divComandos').append('<input style="display:none" type="hidden" id="idEditor">'); }
