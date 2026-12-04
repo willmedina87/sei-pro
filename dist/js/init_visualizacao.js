@@ -73,7 +73,7 @@ function loadFontIcons(elementTo, target = $('html')) {
                             '       font-weight: 300;\n'+
                             '       font-display: block;\n'+
                             '       src: url('+pathExtension+'webfonts/pro/fa-light-300.eot) !important;\n'+
-                            '       src: url('+pathExtension+'webfonts/pro/fa-light-300.eot?#iefix) format("embedded-opentype"), url('+pathExtension+'webfonts/pro/fa-light-300.woff2) format("woff2"), url('+pathExtension+'webfonts/pro/fa-light-300.woff) format("woff"), url('+pathExtension+'webfonts/pro/fa-light-300.ttf) format("truetype"), url('+pathExtension+'webfonts/pro/fa-light-300.svg#fontawesome) format("svg") !important; }\n'+
+                            '       src: url('+pathExtension+'webfonts/pro/fa-light-300.eot?#iefix) format("embedded-opentype"), url('+pathExtension+'webfonts/pro/fa-light-300.woff2) format("woff2"), url('+pathExtension+'webfonts/pro/fa-light-300.woff) format("woff"), url('+pathExtension+'webfonts/pro/fa-light-300.ttf) format("truetype"), url('+pathExtension+'webfonts/pro/fa-light-300.svg#fontawesome) format("svg") !important;\n'+
                             '   }\n'+
                             '   @font-face {\n'+
                             '       font-family: \"Font Awesome 5 Duotone\";\n'+
@@ -81,9 +81,9 @@ function loadFontIcons(elementTo, target = $('html')) {
                             '       font-weight: 900;\n'+
                             '       font-display: block;\n'+
                             '       src: url('+pathExtension+'webfonts/pro/fa-duotone-900.eot) !important;\n'+
-                            '       src: url('+pathExtension+'webfonts/pro/fa-duotone-900.eot?#iefix) format(\"embedded-opentype\"), url('+pathExtension+'webfonts/pro/fa-duotone-900.woff2) format("woff2"), url('+pathExtension+'webfonts/pro/fa-duotone-900.woff) format("woff"), url('+pathExtension+'webfonts/pro/fa-duotone-900.ttf) format("truetype"), url('+pathExtension+'webfonts/pro/fa-duotone-900.svg#fontawesome) format("svg") !important; }\n'+
+                            '       src: url('+pathExtension+'webfonts/pro/fa-duotone-900.eot?#iefix) format(\"embedded-opentype\"), url('+pathExtension+'webfonts/pro/fa-duotone-900.woff2) format("woff2"), url('+pathExtension+'webfonts/pro/fa-duotone-900.woff) format("woff"), url('+pathExtension+'webfonts/pro/fa-duotone-900.ttf) format("truetype"), url('+pathExtension+'webfonts/pro/fa-duotone-900.svg#fontawesome) format("svg") !important;\n'+
                             '   }\n'
-                            : '')
+                            : '')+
                             '</style>';
         target.find('head').append(htmlStyleFont);
     }
@@ -113,7 +113,7 @@ function initNewIcons(TimeOut = 9000) {
 }
 function loadStyleDesign() {
     var body = document.body;
-    if (localStorage.getItem('seiSlim')) {
+    if (body && localStorage.getItem('seiSlim')) {
         body.classList.add("seiSlim");
         body.classList.add("seiSlim_view");
         if (localStorage.getItem('darkModePro')) {
@@ -132,9 +132,11 @@ if (!sproCedeAoModulo()) {
     loadStyleDesign();
     loadFontIcons('head');
     setTimeout(() => {
-        if ($('#ifrConteudoVisualizacao, #ifrVisualizacao').length) {
-            loadFontIcons('head', $('#ifrConteudoVisualizacao, #ifrVisualizacao').contents());
-        }
+        try {
+            if ($('#ifrConteudoVisualizacao, #ifrVisualizacao').length) {
+                loadFontIcons('head', $('#ifrConteudoVisualizacao, #ifrVisualizacao').contents());
+            }
+        } catch (e) {}
     }, 500);
     if (typeof loadFunctionsPro === 'undefined') sproGetScript("js/sei-functions-pro.js");
     if (typeof loadSEIProVisualizacao === 'undefined') sproGetScript("js/sei-pro-visualizacao.js");

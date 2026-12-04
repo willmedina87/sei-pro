@@ -3,6 +3,8 @@ import {
   ATRIBUTO_LARGO,
   ATRIBUTO_ROTULO,
   ATRIBUTO_SEM_DOCUMENTO,
+  ATRIBUTO_TABELA_LARGA,
+  ajustarTabelasLargas,
   aplicarLargura,
   CHAVE_LARGURA,
   CLASSE_ACAO,
@@ -100,4 +102,28 @@ export function verificarLargura(): void {
   vis.d.dispatchEvent(new (vis.d.defaultView as unknown as { Event: typeof Event }).Event("load"));
   checar("documento carregado: o grupo volta", grupoVis?.hasAttribute(ATRIBUTO_SEM_DOCUMENTO) === false);
   pararVis();
+
+  // Tabelas com largura fixa maior que a folha recebem atributo de ajuste (apenas em tela) e voltam ao normal se couberem.
+  const docTab = instalarDom(
+    `<html><head></head><body><table id="t1" style="width: 1276px;"><tr><td style="width: 1266px;">x</td></tr></table><table id="t2" style="width: 600px;"><tr><td>y</td></tr></table></body></html>`,
+  );
+  let larguraBody = 938;
+  Object.defineProperty(docTab.body, "clientWidth", { get: () => larguraBody, configurable: true });
+  Object.defineProperty(docTab.defaultView, "getComputedStyle", {
+    value: () => ({ paddingLeft: "56px", paddingRight: "56px" }),
+    configurable: true,
+  });
+  const t1 = docTab.getElementById("t1") as HTMLTableElement;
+  const t2 = docTab.getElementById("t2") as HTMLTableElement;
+  Object.defineProperty(t1, "scrollWidth", { value: 1276, configurable: true });
+  Object.defineProperty(t2, "scrollWidth", { value: 600, configurable: true });
+  const cacheTab = new WeakMap<Element, number>();
+  checar("tabela larga (1276px > 826px) e marcada; tabela normal (600px) nao", ajustarTabelasLargas(docTab, cacheTab) === 1 && t1.hasAttribute(ATRIBUTO_TABELA_LARGA) && !t2.hasAttribute(ATRIBUTO_TABELA_LARGA));
+  larguraBody = 1500;
+  checar("quando a folha fica mais larga que a tabela original, o atributo sai", ajustarTabelasLargas(docTab, cacheTab) === 0 && !t1.hasAttribute(ATRIBUTO_TABELA_LARGA));
+  larguraBody = 938;
+  const pararTab = iniciarLarguraDoPapel(docTab, armazemFalso());
+  checar("iniciarLarguraDoPapel injeta estilo @media screen e marca tabela larga", !!docTab.querySelector("style[data-spro-papel-tabelas]") && t1.hasAttribute(ATRIBUTO_TABELA_LARGA));
+  pararTab();
+  checar("desligar remove estilo e atributo das tabelas largas", !docTab.querySelector("style[data-spro-papel-tabelas]") && !t1.hasAttribute(ATRIBUTO_TABELA_LARGA));
 }

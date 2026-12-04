@@ -38,18 +38,111 @@ export function aplicarLargura(doc: Document, largo: boolean): void {
   else doc.documentElement.removeAttribute(ATRIBUTO_LARGO);
 }
 
+export const ATRIBUTO_TABELA_LARGA = "data-spro-tabela-larga";
+const MARCA_ESTILO_TABELAS = "data-spro-papel-tabelas";
+const REGRAS_TABELAS = `
+@media screen {
+  :root[data-spro-tema-ativo][data-spro-papel] table[${ATRIBUTO_TABELA_LARGA}] {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    table-layout: auto !important;
+  }
+  :root[data-spro-tema-ativo][data-spro-papel] table[${ATRIBUTO_TABELA_LARGA}] td,
+  :root[data-spro-tema-ativo][data-spro-papel] table[${ATRIBUTO_TABELA_LARGA}] th,
+  :root[data-spro-tema-ativo][data-spro-papel] table[${ATRIBUTO_TABELA_LARGA}] col {
+    width: auto !important;
+    max-width: 100% !important;
+    overflow-wrap: break-word;
+  }
+}
+`;
+
+function larguraDisponivelDoPapel(doc: Document): number {
+  const body = doc.body;
+  if (!body) return 0;
+  const cs = doc.defaultView?.getComputedStyle?.(body);
+  const padE = Number.parseFloat(cs?.paddingLeft || "0") || 0;
+  const padD = Number.parseFloat(cs?.paddingRight || "0") || 0;
+  return Math.max(0, (body.clientWidth || 0) - padE - padD);
+}
+
+/**
+ * Marca com `data-spro-tabela-larga` apenas tabelas que ultrapassam a largura útil da folha (ex.: modelos colados
+ * do Word/CKEditor com `style="width: 1276px"` na tabela e nas células). As regras só valem em `@media screen`.
+ */
+export function ajustarTabelasLargas(doc: Document, largurasOriginais = new WeakMap<Element, number>()): number {
+  const disponivel = larguraDisponivelDoPapel(doc);
+  if (disponivel <= 0 || !doc.body) return 0;
+  let marcadas = 0;
+  for (const tabela of doc.body.querySelectorAll("table")) {
+    let original = largurasOriginais.get(tabela);
+    if (original === undefined) {
+      const rectW = tabela.getBoundingClientRect?.().width ?? 0;
+      const scrollW = (tabela as HTMLElement).scrollWidth ?? 0;
+      const medido = Math.max(rectW, scrollW);
+      if (medido > disponivel + 2) {
+        original = medido;
+        largurasOriginais.set(tabela, original);
+      }
+    }
+    if (original !== undefined && original > disponivel + 2) {
+      tabela.setAttribute(ATRIBUTO_TABELA_LARGA, "");
+      marcadas++;
+    } else {
+      tabela.removeAttribute(ATRIBUTO_TABELA_LARGA);
+    }
+  }
+  return marcadas;
+}
+
 /** No documento: aplica a largura escolhida e acompanha a mudança feita pelo botão na tela de fora. */
 export function iniciarLarguraDoPapel(doc: Document, armazem: Armazem): () => void {
   aplicarLargura(doc, lerLargo(armazem));
   const visao = doc.defaultView;
+  const largurasOriginais = new WeakMap<Element, number>();
+  let estiloTabelas: HTMLStyleElement | null = null;
+  const garantirEstiloTabelas = () => {
+    if (estiloTabelas?.isConnected) return;
+    estiloTabelas = doc.querySelector<HTMLStyleElement>(`style[${MARCA_ESTILO_TABELAS}]`);
+    if (!estiloTabelas) {
+      estiloTabelas = doc.createElement("style");
+      estiloTabelas.setAttribute(MARCA_ESTILO_TABELAS, "");
+      estiloTabelas.textContent = REGRAS_TABELAS;
+      (doc.head ?? doc.documentElement)?.append(estiloTabelas);
+    }
+  };
+  const ajustar = () => {
+    garantirEstiloTabelas();
+    ajustarTabelasLargas(doc, largurasOriginais);
+  };
   const aoMudar = (ev: Event) => {
     const chave = (ev as StorageEvent).key;
-    if (chave === null || chave === CHAVE_LARGURA) aplicarLargura(doc, lerLargo(armazem));
+    if (chave === null || chave === CHAVE_LARGURA) {
+      aplicarLargura(doc, lerLargo(armazem));
+      ajustar();
+    }
   };
   visao?.addEventListener("storage", aoMudar);
+  visao?.addEventListener("resize", ajustar);
+  visao?.addEventListener("load", ajustar);
+  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ajustar, { once: true });
+  else ajustar();
+
+  const Obs = visao?.MutationObserver ?? (typeof MutationObserver === "function" ? MutationObserver : null);
+  const obs = Obs ? new Obs(ajustar) : null;
+  obs?.observe(doc.documentElement, { attributes: true, attributeFilter: [ATRIBUTO_LARGO] });
+
   return () => {
+    obs?.disconnect();
+    doc.removeEventListener("DOMContentLoaded", ajustar);
     visao?.removeEventListener("storage", aoMudar);
+    visao?.removeEventListener("resize", ajustar);
+    visao?.removeEventListener("load", ajustar);
     doc.documentElement.removeAttribute(ATRIBUTO_LARGO);
+    for (const t of doc.querySelectorAll(`table[${ATRIBUTO_TABELA_LARGA}]`)) t.removeAttribute(ATRIBUTO_TABELA_LARGA);
+    for (const s of doc.querySelectorAll(`style[${MARCA_ESTILO_TABELAS}]`)) s.remove();
   };
 }
 
