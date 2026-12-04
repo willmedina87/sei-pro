@@ -280,6 +280,36 @@ const RG = /\b\d{1,2}\.?\d{3}\.?\d{3}-?[\dXx]\b/g;
 const CEP_COM_HIFEN = /\b\d{5}-\d{3}\b/;
 
 /**
+ * Pontuação que NENHUM número de documento usa por dentro (CPF, CNPJ,
+ * processo, cartão, telefone): onde ela aparece entre dois dígitos, são dois
+ * números. Sem esta fronteira, "9,5% 19.000 28.500" de uma linha de tabela
+ * virava o celular (51) 90002-8500, e "(51) 99000-2850, 61 3411 4000" virava
+ * uma corrida de 20 dígitos em que nenhum dos dois telefones era achado.
+ */
+const SEPARADOR_FORTE = /[%,;:|]/;
+
+/**
+ * Dois números com separador de milhar lado a lado ("11.350 32.000"): são
+ * quantidades de uma tabela, não as partes de um telefone. Telefone não se
+ * escreve em grupos de três com ponto seguidos de espaço.
+ */
+const QUANTIDADES_VIZINHAS = /\d\.\d{3}\s+\d|\d\s+\d{1,3}\.\d{3}(?![\d-])/;
+
+/**
+ * Número decimal com ponto (coordenada UTM, medida: "7470277.6260",
+ * "692182.0730"). Nenhum número de documento tem seis ou mais dígitos antes de
+ * um ponto (CPF 3.3.3, CNPJ 2.3.3, RG, PIS, título e cartão em grupos curtos,
+ * processo SEI 5.6, telefone 4.4 ou 2.4.4), então dígito que pertence a um
+ * decimal assim não entra em detecção nenhuma. Sem isto, a projeção compacta
+ * (que descarta o ponto) lia "692182.0730" como DDD 69 + 2182-0730 e tirava
+ * telefone ou título de "VT-333 7470277.6260" (relato da 3.9.2).
+ *
+ * Custo aceito: telefone com o DDD colado e ponto ("613411.4000") deixa de ser
+ * achado — escrita rara, e indistinguível, dígito a dígito, da coordenada.
+ */
+const DECIMAL_COM_PONTO = /\d{6,}\.\d+/g;
+
+/**
  * O mínimo de que os detectores precisam: o texto, a projeção só com letras e
  * dígitos e o caminho de volta. `TextoPagina` (PDF) satisfaz isto, e
  * `baseDeTexto` monta o mesmo para texto puro (o agente de IA do SEI Pro usa
@@ -350,6 +380,7 @@ const DETECTORES_NUMERICOS: DetectorNumerico[] = [
     tamanhos: [13, 12, 11, 10],
     deslizante: true,
     valida: validarTelefoneBr,
+    exigeContexto: (texto, inicio, fim) => !QUANTIDADES_VIZINHAS.test(texto.slice(inicio, fim)),
   },
   {
     tipo: "cep",
@@ -387,13 +418,12 @@ function corridasDeDigitos(
       inicio = j;
       continue;
     }
-    if (quebrarNoEspaco) {
-      // Houve espaço em branco entre este caractere compacto e o anterior?
-      const entre = tp.texto.slice(tp.indiceCompacto[j - 1] + 1, tp.indiceCompacto[j]);
-      if (/\s/.test(entre)) {
-        fechar(j);
-        inicio = j;
-      }
+    // O que havia entre este caractere compacto e o anterior? Pontuação forte
+    // separa números nas duas projeções; espaço em branco, só na segunda.
+    const entre = tp.texto.slice(tp.indiceCompacto[j - 1] + 1, tp.indiceCompacto[j]);
+    if (SEPARADOR_FORTE.test(entre) || (quebrarNoEspaco && /\s/.test(entre))) {
+      fechar(j);
+      inicio = j;
     }
   }
   fechar(tp.compacto.length);
@@ -466,6 +496,7 @@ export function detectarIntervalos<E extends object>(
 ): Array<Omit<Deteccao, "pagina" | "caixas"> & E> {
   const ativos = new Set(opcoes.tipos ?? TIPOS_PADRAO);
   const achados: Array<Omit<Deteccao, "pagina" | "caixas"> & E> = [];
+  const decimais = [...tp.texto.matchAll(DECIMAL_COM_PONTO)].map((m) => ({ inicio: m.index ?? 0, fim: (m.index ?? 0) + m[0].length }));
 
   const registrar = (
     tipo: TipoDado,
@@ -519,6 +550,7 @@ export function detectarIntervalos<E extends object>(
             // Não é vazamento, é acabamento — mas acabamento é o que faz o
             // usuário confiar no que está vendo.
             if (tp.texto[intervalo.inicio - 1] === "(") intervalo.inicio -= 1;
+            if (decimais.some((d) => sobrepoe(d, intervalo.inicio, intervalo.fim))) continue;
             if (det.exigeContexto && !det.exigeContexto(tp.texto, intervalo.inicio, intervalo.fim)) {
               continue;
             }

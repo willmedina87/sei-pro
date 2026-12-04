@@ -77,7 +77,8 @@ kbd { padding: 0 5px; font: 12px var(--spro-mono); background: var(--spro-fundo-
 .spro-cab { height: 38px; font-weight: 600; background: var(--spro-fundo-2); border-bottom: 1px solid var(--spro-borda); }
 .spro-th-b { display: inline-flex; gap: 4px; align-items: center; padding: 0; font-weight: 600; cursor: pointer; background: none; border: 0; }
 .spro-seta-ordem { color: var(--spro-destaque); font-size: 11px; }
-.spro-rolagem { max-height: 68vh; overflow: auto; }
+/* A altura (68vh por padrao) e a rolagem vem de .spro-altura-rolagem (sei-comum/ui/alturaRedimensionavel.css). */
+.spro-rolagem { overflow: auto; }
 .spro-linha { border-bottom: 1px solid var(--spro-borda); }
 .spro-linha:hover { background: var(--spro-fundo-2); }
 .spro-sel { background: color-mix(in srgb, var(--spro-destaque) 10%, transparent); }
@@ -91,7 +92,8 @@ kbd { padding: 0 5px; font: 12px var(--spro-mono); background: var(--spro-fundo-
 .spro-novo { font-weight: 800; color: var(--spro-perigo); }
 .spro-novo:hover { color: var(--spro-perigo); }
 .spro-novo::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; background: var(--spro-perigo); border-radius: 50%; }
-.spro-sigilo { margin-left: 6px; padding: 0 5px; font-size: 11px; color: var(--spro-perigo); border: 1px solid currentColor; border-radius: 99px; }
+.spro-sigilo { flex: none; margin-left: 6px; padding: 0 5px; font-size: 11px; color: var(--spro-perigo); border: 1px solid currentColor; border-radius: 99px; }
+.spro-sigilo-ic { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 18px; padding: 0; }
 .spro-pilulas { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
 .spro-marcador { display: inline-flex; gap: 4px; align-items: center; max-width: 100%; box-sizing: border-box; height: 20px; padding: 0 7px; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; background: var(--spro-fundo-3); border-radius: 99px; }
 .spro-marcador i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
@@ -185,7 +187,7 @@ kbd { padding: 0 5px; font: 12px var(--spro-mono); background: var(--spro-fundo-
 .spro-icones button:hover { background: var(--spro-fundo-3); }
 .spro-icones .spro-fav-estrela[aria-pressed="true"] { color: var(--spro-estrela); }
 .spro-acomp { display: inline-flex; color: var(--spro-destaque); }
-.spro-urgente { margin-left: 6px; padding: 0 6px; font-size: 11px; font-weight: 700; color: #fff; background: var(--spro-perigo); border-radius: 99px; }
+.spro-urgente { flex: none; margin-left: 6px; padding: 0 6px; font-size: 11px; font-weight: 700; color: #fff; background: var(--spro-perigo); border-radius: 99px; }
 .spro-linha-urgente { box-shadow: inset 3px 0 0 var(--spro-perigo); }
 .spro-c-processo { display: flex; align-items: center; min-width: 0; }
 .spro-c-processo .spro-proc { flex: none; }
@@ -219,9 +221,6 @@ kbd { padding: 0 5px; font: 12px var(--spro-mono); background: var(--spro-fundo-
 .spro-origem { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 24px; margin-right: 4px; color: var(--spro-suave); }
 .spro-origem-recebidos { color: var(--spro-destaque); }
 .spro-origem-gerados { color: var(--spro-ok); }
-.spro-nova-guia { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; margin-left: 4px; color: var(--spro-suave); border-radius: 6px; opacity: 0; transition: opacity var(--spro-dur); }
-.spro-linha:hover .spro-nova-guia, .spro-nova-guia:focus-visible { opacity: 1; }
-.spro-nova-guia:hover { color: var(--spro-destaque); background: var(--spro-fundo-3); text-decoration: none; }
 
 /* ---- Anotacao em post-it com lista de tarefas ---- */
 .spro-dialogo-largo { width: min(640px, 94vw); }

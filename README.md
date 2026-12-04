@@ -22,6 +22,20 @@ Instale a extensão para seu navegador preferido:
 
 Loja de extensões bloqueada no computador de trabalho? Veja [como instalar pelo pacote publicado no GitHub](./pages/INSTALACAO.md), sem passar pela loja.
 
+## SEI Pro MCP: o SEI no seu assistente de IA
+
+Além da extensão, o SEI Pro mantém o **[mcp-seipro](https://github.com/SEI-Pro/mcp-seipro)**, servidor MCP (*Model Context Protocol*) de código aberto que conecta o SEI ao Claude e a outros assistentes de IA compatíveis com MCP. Você pede em português e o assistente consulta processos, lê documentos, redige despachos, tramita, organiza blocos e marcadores e assina, sempre com o seu usuário e as suas permissões no SEI. São mais de 100 ferramentas.
+
+**Conector remoto, sem instalar nada** (Claude na web, no aplicativo de computador e no celular):
+
+1. No [claude.ai](https://claude.ai), abra **Configurações → Conectores → Adicionar conector personalizado**.
+2. Cole o endereço `https://mcp.seipro.io/mcp`.
+3. Na tela de login do SEI Pro, informe a URL da API do SEI do seu órgão, o seu usuário e a sua senha.
+
+**Instalação local** (Claude Desktop, Claude Code e outros clientes MCP): pacote `.mcpb` para o Claude Desktop ou `pip install mcp-seipro`. Veja o [guia de instalação](https://github.com/SEI-Pro/mcp-seipro#instalação).
+
+O SEI do órgão precisa ter o módulo **mod-wssei**, o mesmo do aplicativo SEI para celular. O endereço da API está no QR Code do aplicativo, no fim do menu lateral do SEI. No conector remoto, usuário e senha não ficam gravados no servidor, e documento restrito só chega ao assistente depois que você confirma. Detalhes na [Política de Privacidade do MCP](https://github.com/SEI-Pro/mcp-seipro/blob/main/PRIVACY.md).
+
 ## Funcionalidades disponíveis
 
 ### Tela Controle de Processos
@@ -32,6 +46,7 @@ Loja de extensões bloqueada no computador de trabalho? Veja [como instalar pelo
 - ![Anotações no Controle de Processos](/img/icon-notaarvore.png) [Anotações no Controle de Processos](./pages/ANOTACAOCONTROLE.md)
 - ![Controle de Prazos](/img/icon-controleprazo.png) [Controle de Prazos](./pages/PRAZOS.md)
 - ![Demandas](/img/icon-projetos.png) [Demandas](./pages/DEMANDAS.md)
+- ![Base de Conhecimento em pastas](/img/icon-projetos.png) [Base de Conhecimento em pastas](./pages/BASECONHECIMENTO.md)
 - ![Ordem e visibilidade dos painéis](/img/icon-notaarvore.png) [Ordem e visibilidade dos painéis](./pages/ORDEMPAINEIS.md)
 - ![Reabertura programada de processos](/img/icon-reabrirprocessos.png) [Reabertura programada de processos](./pages/REABRIRPROCESSOS.md)
 - ![Agrupar, filtrar e ver os processos em quadro (Kanban)](/img/icon-agruparlista.png) [Agrupar, filtrar e ver os processos em quadro (Kanban)](./pages/AGRUPAR.md)
@@ -63,6 +78,7 @@ Loja de extensões bloqueada no computador de trabalho? Veja [como instalar pelo
 - ![Título da aba com o número do processo](/img/icon-titulopagina.png) [Título da aba com o número do processo](./pages/TITULOPAGINA.md)
 - ![Endereços amigáveis em processos e documentos](/img/icon-urlamigavel.png) [Endereços amigáveis em processos e documentos](./pages/URLAMIGAVEL.md)
 - ![Autopreencher senha no login e na assinatura (SEI 4 e 5)](/img/icon-autopreenchersenha.png) [Autopreencher senha no login e na assinatura (SEI 4 e 5)](./pages/AUTOPREENCHERSENHA.md)
+- ![Proteger a sessão contra abas antigas do SEI ("Hash inválido")](/img/icon-autopreenchersenha.png) [Proteger a sessão contra abas antigas do SEI ("Hash inválido")](./pages/PROTECAOSESSAO.md)
 
 ### Árvore do processo
 
@@ -81,8 +97,10 @@ Loja de extensões bloqueada no computador de trabalho? Veja [como instalar pelo
 ### Ferramentas do processo
 
 - ![Retornar bloco de assinatura disponibilizado na tela de inclusão](/img/icon-acoeslote.png) [Retornar bloco de assinatura disponibilizado na tela de inclusão](./pages/RETORNARBLOCO.md)
+- ![Avisar quando um processo for atribuído a mim](/img/icon-acoeslote.png) [Avisar quando um processo for atribuído a mim](./pages/AVISOATRIBUICAO.md)
 - ![Ações em Lote: assinar, dar ciência, excluir e alterar sigilo de vários documentos](/img/icon-acoeslote.png) [Ações em Lote: assinar, dar ciência, excluir e alterar sigilo de vários documentos](./pages/ACOESEMLOTE.md)
 - ![Documentos em Lote: criar vários documentos a partir de um modelo e uma planilha](/img/icon-acoeslote.png) [Documentos em Lote: criar vários documentos a partir de um modelo e uma planilha](./pages/DOCUMENTOSEMLOTE.md)
+- ![Documento de abertura do processo (ex.: Termo de Abertura): oferecido ao abrir um processo novo ou criado por um botão, em primeiro na árvore](/img/icon-numerardocsarvore.png) [Documento de abertura do processo (ex.: Termo de Abertura): oferecido ao abrir um processo novo ou criado por um botão, em primeiro na árvore](./pages/TERMOABERTURA.md)
 - ![Comparador de Documentos](/img/icon-comparardocumentos.png) [Comparador de Documentos](./pages/COMPARARDOCUMENTOS.md)
 - ![Ferramentas de PDF: tarjar, juntar, dividir, comprimir, organizar, OCR e conferir PDF/A — tudo no seu computador](/img/icon-ferramentaspdf.png) [Ferramentas de PDF: tarjar, juntar, dividir, comprimir, organizar, OCR e conferir PDF/A — tudo no seu computador](./pages/FERRAMENTASPDF.md)
 - ![Agente de IA: pergunte em português e ele consulta, escreve e altera o processo — sempre com a sua aprovação](/img/icon-agenteia.png) [Agente de IA: pergunte em português e ele consulta, escreve e altera o processo — sempre com a sua aprovação](./pages/AGENTEIA.md)
@@ -120,6 +138,8 @@ Loja de extensões bloqueada no computador de trabalho? Veja [como instalar pelo
 - ![Enumerar Normas (Legística)](/img/icon-legistica.png) [Enumerar Normas (Legística)](./pages/LEGISTICA.md)
 - ![Adicionar estilo à tabela, duplicar e ordenar tabelas](/img/icon-estilotabela.png) [Adicionar estilo à tabela, duplicar e ordenar tabelas](./pages/ESTILOTABELA.md)
 - ![Tabela rápida](/img/icon-tabelarapida.png) [Tabela rápida](./pages/TABELARAPIDA.md)
+- ![Tabela com colunas em %](/img/icon-estilotabela.png) [Tabela com colunas em %](./pages/TABELACOLUNAS.md)
+- ![Gerar documento com modelo limpo](/img/icon-inserirhtml.png) [Gerar documento com modelo limpo](./pages/MODELOLIMPO.md)
 - ![Alinhar o texto à esquerda, ao centro, à direita ou justificado](/img/icon-alinhartexto.png) [Alinhar o texto à esquerda, ao centro, à direita ou justificado](./pages/ALINHARTEXTO.md)
 - ![Aumentar ou reduzir o tamanho da fonte](/img/icon-aumentarfonte.png) [Aumentar ou reduzir o tamanho da fonte](./pages/AUMENTARFONTE.md)
 - ![Primeira letra maiúscula (exceto artigos e preposições)](/img/icon-letramaiusc.png) [Primeira letra maiúscula (exceto artigos e preposições)](./pages/LETRAMAIUSC.md)
@@ -185,6 +205,10 @@ Inscreva-se na lista de e-mail: [novidades.seipro.app](https://novidades.seipro.
 ## Histórico de versões
 
 Confira nosso [Histórico de versões](./pages/HISTORICO.md)
+
+## Créditos
+
+O SEI Pro é criado e mantido por Pedro Soares e colaboradores. As funções [Tabela com colunas em %](./pages/TABELACOLUNAS.md), [Gerar documento com modelo limpo](./pages/MODELOLIMPO.md) e [Documento de abertura do processo](./pages/TERMOABERTURA.md) são contribuição do IPPLAM (Instituto de Pesquisa e Planejamento Urbano de Maringá), autarquia do Município de Maringá/PR. Veja os [Créditos](./CREDITOS.md).
 
 ## Licença
 

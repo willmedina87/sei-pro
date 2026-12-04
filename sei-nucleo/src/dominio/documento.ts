@@ -237,6 +237,12 @@ export interface NovoDocumento {
    * id lido dela (antes da releitura da árvore, que ainda pode falhar).
    */
   acompanharCadastro?: (fase: { fase: "enviando" } | { fase: "enviado"; idDocumento: string; idProcedimento: string }) => void;
+  /**
+   * Recebe a lista de tipos da tela "Escolher Tipo" (a mesma que vai criar), antes de escolher o tipo e
+   * de qualquer gravação. Lançar aqui cancela a criação sem requisição a mais: quem já sabe o nome
+   * esperado confere id e nome na própria tela da criação, sem abri-la duas vezes.
+   */
+  conferirTipos?: (tipos: TipoDocumento[]) => void;
 }
 
 /**
@@ -245,10 +251,19 @@ export interface NovoDocumento {
  * exato. O `escolherItem` aceitaria um nome que CONTÉM o texto ("5" casaria
  * um tipo com "5" no nome) e criaria um documento de outro tipo, em silêncio.
  */
-async function prepararCriacao(sei: Sei, arv: Arvore, refTipo: string, sinal?: AbortSignal, soPorId = false): Promise<{ escolha: Formulario; tipo: ItemLupa }> {
+async function prepararCriacao(
+  sei: Sei,
+  arv: Arvore,
+  refTipo: string,
+  sinal?: AbortSignal,
+  soPorId = false,
+  conferir?: (tipos: TipoDocumento[]) => void,
+): Promise<{ escolha: Formulario; tipo: ItemLupa }> {
   if (arv.nivel === "sigiloso") throw new ErroSei("SEI_SIGILOSO", "Processo sigiloso: o agente n\u00E3o atua nele.");
   const escolha = await telaEscolherTipo(sei, arv, sinal);
-  const tipos = lerTipos(escolha.pagina).filter((t) => t.id !== "-1").map((t) => ({ id: t.id, texto: t.nome }));
+  const lidos = lerTipos(escolha.pagina).filter((t) => t.id !== "-1");
+  conferir?.(lidos);
+  const tipos = lidos.map((t) => ({ id: t.id, texto: t.nome }));
   if (soPorId) {
     const tipo = tipos.find((t) => t.id === refTipo);
     if (!tipo) throw new ErroSei("SEI_ACAO_INDISPONIVEL", `O tipo (id ${refTipo}) n\u00E3o est\u00E1 dispon\u00EDvel nesta unidade.`);
@@ -324,8 +339,8 @@ async function cadastrar(sei: Sei, ref: string, arv: Arvore, escolha: Formulario
 export async function criarDocumento(sei: Sei, refProcesso: string, novo: NovoDocumento, op: OpcoesEscrita): Promise<ResultadoEscrita> {
   const arv = await sei.arvore(refProcesso, { sinal: op.sinal });
   const { escolha, tipo } = novo.tipoId
-    ? await prepararCriacao(sei, arv, novo.tipoId, op.sinal, true)
-    : await prepararCriacao(sei, arv, novo.tipo, op.sinal);
+    ? await prepararCriacao(sei, arv, novo.tipoId, op.sinal, true, novo.conferirTipos)
+    : await prepararCriacao(sei, arv, novo.tipo, op.sinal, false, novo.conferirTipos);
 
   const mudancas: ResultadoEscrita["mudancas"] = [
     { campo: "Documento", antes: "", depois: `${tipo.texto}${novo.numero ? ` ${novo.numero}` : ""}${novo.nomeArvore ? ` ${novo.nomeArvore}` : ""}` },
@@ -366,6 +381,15 @@ export async function tipoDoDocumento(sei: Sei, numero: string, sinal?: AbortSig
   return { id, nome: nome || id };
 }
 
+/** "Despacho - Minuta" vira "Despacho": a palavra, o hifen que a liga ao resto e os espacos que sobram. */
+export function tirarMinuta(texto: string): string {
+  return texto
+    .replace(/(?:\s*[-\u2013]\s*)?\bminuta\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[-\u2013\s]+/, "")
+    .trim();
+}
+
 /** Número que o usuário digitou (ex.: "A-12/2026"). Numérico puro é o SEI quem dá, e copiar repetiria o número. */
 const numeroACopiar = (n: string | undefined) => (n && !/^\d+$/.test(n.trim()) ? n : undefined);
 
@@ -378,7 +402,18 @@ const numeroACopiar = (n: string | undefined) => (n && !/^\d+$/.test(n.trim()) ?
  * Substitui no legado: `getDadosDoc`, `getDuplicateDoc`, `saveDuplicateArvore`
  * (`sei-pro-arvore.js`), que escolhiam o tipo pelo começo do nome na árvore.
  */
-export async function duplicarDocumento(sei: Sei, numero: string, op: OpcoesEscrita): Promise<ResultadoEscrita> {
+export async function duplicarDocumento(
+  sei: Sei,
+  numero: string,
+  op: OpcoesEscrita,
+  o: {
+    /**
+     * Tira a palavra MINUTA da descrição e do nome na árvore da cópia (a pergunta "Deseja duplicar sem a denominação
+     * MINUTA?" do menu da árvore). O tipo vem do original, então só o texto muda.
+     */
+    semMinuta?: boolean;
+  } = {},
+): Promise<ResultadoEscrita> {
   const loc = await localizarDocumento(sei, numero, { sinal: op.sinal });
   if (loc.documento.nivel === "sigiloso" || loc.arvore.nivel === "sigiloso") throw new ErroSei("SEI_SIGILOSO", "Documento sigiloso: o agente n\u00E3o atua nele.");
   if (loc.documento.externo) {
@@ -414,9 +449,9 @@ export async function duplicarDocumento(sei: Sei, numero: string, op: OpcoesEscr
     tipo,
     {
       tipo: tipo.id,
-      descricao: original.valor("txtDescricao") ?? "",
+      descricao: o.semMinuta ? tirarMinuta(original.valor("txtDescricao") ?? "") : (original.valor("txtDescricao") ?? ""),
       numero: numeroACopiar(original.valor("txtNumero")),
-      nomeArvore: original.valor("txtNomeArvore") || undefined,
+      nomeArvore: original.valor("txtNomeArvore") ? (o.semMinuta ? tirarMinuta(original.valor("txtNomeArvore") ?? "") : (original.valor("txtNomeArvore") ?? "")) : undefined,
       documentoModelo: doc.numero,
       interessados: original.itensLupa("selInteressados"),
       assuntos: original.itensLupa("selAssuntos"),

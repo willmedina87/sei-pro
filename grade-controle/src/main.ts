@@ -31,6 +31,9 @@ import { criarFonteSei } from './paginas/carregar';
 import { criarArmazem } from './persistencia/armazem';
 import { criarApp, type App } from './ui/app';
 import cssGrade from './style.css';
+import cssAcoesNumero from '../../sei-comum/src/ui/acoesNumeroProcesso.css';
+import cssAltura from '../../sei-comum/src/ui/alturaRedimensionavel.css';
+import { aguardarDecisaoModulo, inserirAntesDoHead } from '../../sei-comum/src/pagina/moduloSei';
 import cssPagina from './pagina.css';
 
 const OPCAO = 'gradecontrole';
@@ -109,7 +112,7 @@ function montar() {
       atribuir: async (protocolo, usuario) => void (await atribuirProcesso(sei, protocolo, usuario, { aplicar: true })),
     },
     acoes: () => acoesDaBarra(document),
-    css: `${cssBase}\n${cssGrade}`,
+    css: `${cssBase}\n${cssAcoesNumero}\n${cssAltura}\n${cssGrade}`,
     escuro: escuro(),
     baixar: (n, c, t) => baixar(n, c, t),
     novoId: () => novoId(),
@@ -253,7 +256,7 @@ function partir() {
   if (!noControle()) return;
   const estilo = document.createElement('style');
   estilo.textContent = cssPagina;
-  (document.head ?? document.documentElement).append(estilo);
+  inserirAntesDoHead(document, estilo);
   // Pré-pintura síncrona: a escolha do usuário (botão) no localStorage decide antes do storage responder.
   if (lerDica(localStorage)) {
     ligada = true;
@@ -288,4 +291,6 @@ function partir() {
   chrome.storage.sync.get('dataValues').then((i) => { if (!mudou) ler(i.dataValues); }).catch(() => { if (ligada) voltarNativa('sem preferências'); });
 }
 
-partir();
+void aguardarDecisaoModulo(document, window).then((ceder) => {
+  if (!ceder) partir();
+});

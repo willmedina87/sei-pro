@@ -157,7 +157,8 @@ function normalizar(s: string): string {
  *   1. O tipo pedido explicitamente, quando houver;
  *   2. o tipo cujo nome começa o nome do arquivo;
  *   3. o tipo configurado em `newdocname` no SEI Pro;
- *   4. "anexo";
+ *   4. o tipo chamado exatamente "anexo" (um tipo que só CONTÉM "anexo", como
+ *      "DFI - Controle de Anexo", não vale: era escolhido sem ninguém pedir);
  *   5. o único tipo da lista, quando só há um.
  *
  * Fora disso devolve NULO, e quem chama pergunta ao usuário. A versão anterior
@@ -193,7 +194,6 @@ export function escolherSerie(
 
   return (
     series.find((s) => normalizar(s.nome) === "anexo") ??
-    series.find((s) => normalizar(s.nome).includes("anexo")) ??
     (series.length === 1 ? series[0] : null)
   );
 }
@@ -260,7 +260,7 @@ function acharPrefixoDoTipo(nome: string, nomeSerie: string): number {
  * gravava "Relatório Teste â¿¿ â¿¿aspasâ¿" (documento 0103966, SEI 4.1.5).
  * Acento de português cabe em latin-1 e fica como está.
  *
- * É a tabela do `procLote_paraLatin1` (js/sei-pro-proc-lote.js), que o upload
+ * É a tabela do `procLote_paraLatin1` (js/sei-functions-pro.js), que o upload
  * pela árvore e o controle de prazo já usam: um arquivo arrastado para a árvore
  * e o mesmo arquivo devolvido pela ferramenta entram com o mesmo nome.
  * `verificar-envio.ts` confere que as duas cópias dão o mesmo resultado.

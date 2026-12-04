@@ -140,6 +140,13 @@ i.fa-laranjaColor {
 .seiSlim.seiSlim_view form #divOpcoesAssuntos {
     display: flex;
 }
+/* Tira o position de toda .infraAreaDados (regra acima), e o div de opcoes que o SEI deixa em
+   position: absolute (lupa e X de "Documentos do processo" no e-mail) perde a area de referencia:
+   ia parar no alto da pagina, ao lado do "Para", e a lupa parecia ter sumido. A area que tem um
+   desses divs como filho volta a ser a referencia. */
+.seiSlim.seiSlim_view form .infraAreaDados:has(> [id^="divOpcoes"]) {
+    position: relative !important;
+}
 .seiSlim.seiSlim_view form #txaMensagem {
     margin-bottom: 40px !important;
 }
@@ -1168,19 +1175,6 @@ a.newLink.iconBoxSlim .newIconTitle,
     font-weight: bold !important;
     display: inline-block!important;
     animation: fa-spin 2s linear infinite;
-}
-.seiSlim .infraBarraSistemaPadraoD a#signoutButtonPro:before,
-.seiSlim .infraAcaoBarraSistema a#signoutButtonPro:before {
-    content: "\f011";
-}
-.seiSlim .infraBarraSistemaPadraoD a#signoutButtonPro.noperfil:before,
-.seiSlim .infraAcaoBarraSistema a#signoutButtonPro.noperfil:before {
-    content: "\f506" !important;
-    font-weight: bold !important;
-}
-.seiSlim .infraBarraSistemaPadraoD a#authorizeButtonPro:before,
-.seiSlim .infraAcaoBarraSistema a#authorizeButtonPro:before {
-    content: "\f1e6";
 }
 .seiSlim tr.infraCaption,
 .seiSlim caption.infraCaption span,
@@ -3728,6 +3722,7 @@ td .linhaNumerada:after {
 .seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__dadosprocesso_icon,
 .seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__tinyurl_icon,
 .seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__qrcode_icon,
+.seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__folhapapel_icon,
 .seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__pagebreak_icon,
 .seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__sessionbreak_icon,
 .seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__latex_icon,
@@ -3985,6 +3980,10 @@ td .linhaNumerada:after {
 .seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__qrcode_icon:before {
     content: "\f029";
     color: #ea48cc;
+}
+.seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__folhapapel_icon:before {
+    content: "\f15c";
+    color: #4285f4;
 }
 .seiSlim.seiSlim_parent.seiSlim_view span.cke_button_icon.cke_button__pagebreak_icon:before {
     content: "\f877";
@@ -4704,4 +4703,327 @@ strong.title-reviewtip {
     to {
         left: 100%;
     }
+}
+
+/* ==========================================================================
+   Barra do editor (CKEditor 4) - Estilo Avancado: capsulas flutuantes
+   A cor de destaque (botao Assinar e botoes ativos) vem de --spro-accent,
+   definida por setAccentToolbarEditorPro() a partir da "Cor personalizada".
+   ========================================================================== */
+.seiSlim.seiSlim_parent.seiSlim_view {
+    --spro-bar-bg: #f3f4f7; /* mesmo fundo da pagina (--spro-pagina), para a barra parecer flutuar */
+    --spro-cap-bg: #ffffff;
+    --spro-cap-shadow: 0 1px 2px rgba(20, 25, 50, .08), 0 4px 14px rgba(20, 25, 50, .06);
+    --spro-ink: #2a3042;
+    --spro-hover: #f0f2f7;
+}
+.seiSlim.dark-mode.seiSlim_parent.seiSlim_view {
+    --spro-bar-bg: #141619; /* idem, modo escuro */
+    --spro-cap-bg: #2a2a2d;
+    --spro-cap-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 14px rgba(0, 0, 0, .25);
+    --spro-ink: #e6e8ef;
+    --spro-hover: #3a3b40;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top,
+.seiSlim.dark-mode.seiSlim_parent.seiSlim_view .cke_top {
+    background: var(--spro-bar-bg) !important;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 10px 12px 4px;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top .cke_toolbox {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top .cke_toolbox > .cke_toolbar_break {
+    display: none;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top .cke_toolbar,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top .cke_toolbox > .cke_iconPro.cke_toolgroup {
+    float: none !important;
+    margin: 0 !important;
+    padding: 3px;
+    display: flex;
+    align-items: center;
+    background: var(--spro-cap-bg);
+    border: 0;
+    border-radius: 12px;
+    box-shadow: var(--spro-cap-shadow);
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top .cke_toolbar_start,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top .cke_toolbar_separator {
+    display: none;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top .cke_toolgroup {
+    margin: 0 !important;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_combo_button {
+    margin: 0 !important;
+    padding: 0 7px;
+    height: 30px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 9px;
+    transition: background-color .15s, box-shadow .15s;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_combo_button {
+    width: auto;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_label,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top span.cke_button_label,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top span.cke_combo_text {
+    color: var(--spro-ink);
+    font-weight: 500;
+}
+/* hover: cinza suave em vez do azul chapado */
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_off:hover,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_off:focus,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_off:active,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_combo_button:hover,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_combo_button:focus {
+    background: var(--spro-hover) !important;
+    box-shadow: none;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_off:hover span.cke_button_label,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_off:focus span.cke_button_label {
+    color: var(--spro-ink) !important;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_off:hover span.cke_button_icon:before,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_off:focus span.cke_button_icon:before {
+    color: var(--spro-accent, #1f2a44) !important;
+}
+/* ativo (negrito ligado etc.): cor da paleta do usuario */
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_on,
+.seiSlim.dark-mode.seiSlim_parent.seiSlim_view .cke_top a.cke_button_on {
+    background: var(--spro-accent, #1f2a44) !important;
+    box-shadow: none;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_on span.cke_button_icon:before,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_on span.cke_button_label {
+    color: var(--spro-accent-text, #ffffff) !important;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button_disabled:not(.cke_button__assinatura) {
+    opacity: .38;
+}
+/* icones nativos em tracado grafite, sem arco-iris */
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top :is(
+    .cke_button__bold_icon, .cke_button__italic_icon, .cke_button__underline_icon, .cke_button__strike_icon,
+    .cke_button__subscript_icon, .cke_button__superscript_icon, .cke_button__removeformat_icon,
+    .cke_button__find_icon, .cke_button__replace_icon, .cke_button__cut_icon, .cke_button__copy_icon,
+    .cke_button__pastefromword_icon, .cke_button__pastetext_icon, .cke_button__undo_icon,
+    .cke_button__redo_icon, .cke_button__showblocks_icon, .cke_button__symbol_icon,
+    .cke_button__numberedlist_icon, .cke_button__bulletedlist_icon, .cke_button__outdent_icon,
+    .cke_button__indent_icon, .cke_button__base64image_icon, .cke_button__table_icon,
+    .cke_button__simplelink_icon, .cke_button__copyformatting_icon, .cke_button__source_icon,
+    .cke_button__save_icon, .cke_button__textcolor_icon, .cke_button__bgcolor_icon,
+    .cke_button__align_left_pro_icon, .cke_button__align_center_pro_icon,
+    .cke_button__align_rigth_pro_icon, .cke_button__align_justify_pro_icon, .cke_button__align_pro_icon
+):before {
+    color: var(--spro-ink) !important;
+}
+/* ferramentas do SEI Pro mantem a cor por categoria, com saturacao mais contida */
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top span.cke_button_icon {
+    filter: saturate(.85);
+}
+/* Assinar: capsula com a cor da paleta do usuario */
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top .cke_toolbar:has(a.cke_button__assinatura) {
+    background: var(--spro-accent, #1f2a44);
+    box-shadow: 0 4px 12px var(--spro-accent-shadow, rgba(31, 42, 68, .3));
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button__assinatura span.cke_button_icon:before,
+.seiSlim.dark-mode.seiSlim_parent.seiSlim_view .cke_top a.cke_button__assinatura span.cke_button_icon:before,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button__assinatura span.cke_button_label {
+    color: var(--spro-accent-text, #ffffff) !important;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button__assinatura:hover {
+    background: rgba(255, 255, 255, .14) !important;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button__assinatura:hover span.cke_button_icon:before,
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button__assinatura:hover span.cke_button_label {
+    color: var(--spro-accent-text, #ffffff) !important;
+}
+
+/* Icones centrados no botao (caixa fixa, linha unitaria, sem a margem de 1px do skin) */
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button span.cke_button_icon {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 22px;
+    height: 22px;
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+    vertical-align: middle;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button span.cke_button_icon:before {
+    display: block;
+    line-height: 1 !important;
+    margin: 0;
+    padding: 0;
+}
+.seiSlim.seiSlim_parent.seiSlim_view .cke_top a.cke_button span.cke_button_label {
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+}
+
+/* Editor CKEditor 5 (SEI 5) com o estilo avancado do editor (seiSlim_editor): a barra vira cartoes por grupo, como no
+   editor do SEI 4. Cada grupo e a sequencia de botoes entre dois separadores do CK5: os itens ficam colados com fundo
+   branco e a sombra (drop-shadow) acompanha a silhueta do grupo; o separador vira o vao entre cartoes. So visual:
+   nao mexe na estrutura da barra do CK5. Salvar e Assinar sao pilulas proprias. */
+.seiSlim.isSEI_5.seiEditor .infra-editor__toolbar {
+    padding: 10px 12px 6px;
+    background: #f3f4f7;
+    border-bottom: 0 !important;
+    box-shadow: none !important;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items {
+    gap: 8px 0;
+    align-items: stretch;
+    filter: drop-shadow(0 1px 1px rgba(16, 24, 40, 0.07)) drop-shadow(0 3px 8px rgba(16, 24, 40, 0.09));
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > * {
+    background: #fff;
+    border-radius: 0;
+    margin: 0;
+    min-height: 38px;
+    display: inline-flex;
+    align-items: center;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > .ck-toolbar__separator {
+    background: transparent;
+    width: 10px;
+    min-width: 10px;
+    min-height: 0;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :nth-child(3),
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > .ck-toolbar__separator + * {
+    border-top-left-radius: 12px;
+    border-bottom-left-radius: 12px;
+    padding-left: 6px;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :has(+ .ck-toolbar__separator),
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :last-child {
+    border-top-right-radius: 12px;
+    border-bottom-right-radius: 12px;
+    padding-right: 6px;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :first-child,
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :nth-child(2) {
+    border-radius: 999px;
+    padding: 0 14px;
+    margin-right: 8px;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :nth-child(2) {
+    background: #1f2a44;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :nth-child(2) .ck-button__label {
+    color: #fff;
+    font-weight: 600;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :nth-child(2) .ck-icon {
+    filter: brightness(0) invert(1);
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .infra-editor__toolbar {
+    background: #141619;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items {
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.4)) drop-shadow(0 3px 8px rgba(0, 0, 0, 0.35));
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > * {
+    background: #202123;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > .ck-toolbar__separator {
+    background: transparent;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :nth-child(2) {
+    background: #3b4a78;
+}
+/* SEI 5: icones do SEI Pro (fonte) no mesmo tamanho visual dos icones nativos (SVG 20px) */
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > .cke_iconPro {
+    width: 34px;
+    min-width: 34px;
+    justify-content: center;
+}
+.seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > .cke_iconPro > i {
+    font-size: 17px;
+    line-height: 20px;
+    width: auto;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > * {
+    color: #e6e8ee;
+    --ck-color-button-default-hover-background: #2c2f36;
+    --ck-color-button-on-background: #2c2f36;
+    --ck-color-text: #e6e8ee;
+    --ck-color-dropdown-panel-background: #202123;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > * .ck-button__label,
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > * .ck-dropdown__button .ck-button__label {
+    color: #e6e8ee;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :nth-child(2) .ck-button__label {
+    color: #fff;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > * .ck-icon {
+    color: #e6e8ee;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > :nth-child(2) .ck-icon {
+    filter: brightness(0) invert(1);
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items > .cke_iconPro > i:not([class*="Color"]) {
+    color: #e6e8ee;
+}
+:is(html.dark-mode, html[data-spro-tema="escuro"]) .seiSlim.isSEI_5.seiEditor .ck.ck-toolbar .ck-toolbar__items .ck-icon [stroke="#000000"] {
+    stroke: currentColor;
+}
+/* SEI 5 com Estilo Avancado: sem a borda azul de foco da secao e sem o selo "Powered by CKEditor" */
+.seiSlim .ck.ck-editor__editable.ck-focused,
+.seiSlim .ck.ck-editor__editable.ck-editor__editable_inline.ck-focused,
+.seiSlim .ck.ck-editor__editable:not(.ck-editor__nested-editable):hover {
+    border-color: transparent !important;
+    box-shadow: none !important;
+    outline: none !important;
+}
+.seiSlim .ck.ck-powered-by,
+.seiSlim .ck.ck-balloon-panel.ck-powered-by-balloon,
+.seiSlim .ck.ck-powered-by-balloon,
+.seiSlim ~ .ck.ck-powered-by-balloon,
+.seiSlim ~ .ck-body-wrapper .ck.ck-powered-by-balloon,
+.seiSlim .ck-body-wrapper .ck.ck-powered-by-balloon {
+    display: none !important;
+}
+
+/* Texto branco nos campos do SEI (ex.: Unidades, em Enviar Processo). Os modulos da 3.9 (processo, favoritos, prazos,
+   grade do controle, ordem dos paineis, blocos de assinatura) poem na pagina do SEI a folha base das telas do SEI Pro,
+   que declara color-scheme: dark no :root quando o sistema esta no modo escuro. O navegador passa a desenhar os campos
+   com texto branco, mas o SEI mantem o fundo claro. O esquema do navegador passa a seguir o visual real da pagina:
+   o normal do SEI sem o Estilo Avancado, e o tema do Estilo Avancado quando ele esta ligado. */
+:root:not([data-spro-tema-ativo]) {
+    color-scheme: normal !important;
+}
+:root[data-spro-tema-ativo][data-spro-tema="claro"] {
+    color-scheme: light !important;
+}
+:root[data-spro-tema-ativo][data-spro-tema="escuro"] {
+    color-scheme: dark !important;
 }

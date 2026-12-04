@@ -30,6 +30,11 @@ var qualidadeImagens = (checkConfigValue('qualidadeimagens')) ? getConfigValue('
     qualidadeImagens = (qualidadeImagens > 100) ? 100 : qualidadeImagens;
     qualidadeImagens = (qualidadeImagens < 0) ? 0 : qualidadeImagens;
 
+// Recursos portados para TS (pacote editor/, bundle js/editor/pagina.js) definem seus globais no mundo da pagina.
+// Chamada por nome e com guarda: se o bundle faltar, o handler/boot do editor legado segue em vez de lancar ReferenceError.
+function chamarRecursoTsPro(nome) {
+    if (typeof window[nome] === 'function') return window[nome].apply(window, Array.prototype.slice.call(arguments, 1));
+}
 function setParamEditor(this_) {
     if (!isNewEditor) {
         idEditor = $(this_).closest('div.cke').attr('id').replace('cke_', '');
@@ -138,7 +143,18 @@ function htmlButton(status) {
             'tablestyles',
             'Adicionar estilo \u00E0 tabela',
             isNewEditor ? 'fab fa-paint-brush rosaColor' : icon16baseTable
-        );
+        ) +
+        // Tabela com colunas em % (modulo tabela-colunas.js): usa o model do CK5, entao so no SEI 5.
+        (isNewEditor
+            ? htmlButtonPro(
+                'getTabelaColunasButtom',
+                'tabelacolunas',
+                'Tabela com colunas em %',
+                // fas (fonte Solid): a Brands, que o css/sei-pro.css impoe ao .fab, nao tem este icone. O
+                // modulo troca por um SVG ao carregar.
+                'fas fa-columns rosaColor'
+            )
+            : '');
     
     const htmlButtonAfterImage = 
         htmlButtonPro(
@@ -329,7 +345,7 @@ function htmlButton(status) {
         htmlButtonPro(
             'getMinutaWatermarkButton',
             'watermark',
-            'Minuta de Documento (Marca D\'\u00E1gua MINUTA)',
+            'Adicionar Marca D\'\u00E1gua de MINUTA/MODELO',
             isNewEditor ? 'fab fa-layer-plus verdeColor' : icon16baseWatermark
         ) +
         htmlButtonPro(
@@ -367,6 +383,15 @@ function htmlButton(status) {
             isNewEditor ? 'fab fa-cogs rosaColor' : URL_SPRO + 'icons/editor/webspeech-settings.png'
         ) : '';
     
+    // Visualizacao do texto como folha de papel (liga/desliga). Estado em localStorage 'spro_editor_folha'.
+    const htmlButtonFolha =
+        htmlButtonPro(
+            'getPaperViewButtom',
+            'folhapapel',
+            'Ver o texto como folha de papel',
+            isNewEditor ? 'fab fa-file-alt azulColor' : 'data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Cpath d=%27M4 1.5h5.5L13 5v9.5H4z%27 fill=%27%23fff%27 stroke=%27%234285f4%27 stroke-width=%271.3%27 stroke-linejoin=%27round%27/%3E%3Cpath d=%27M9.5 1.5V5H13M6 8h5M6 10.5h5M6 13h3%27 fill=%27none%27 stroke=%27%234285f4%27 stroke-width=%271.1%27 stroke-linecap=%27round%27/%3E%3C/svg%3E'
+        );
+
     const htmlButtonNewStyle = isNewSEI ? 
         htmlButtonPro(
             'getNewStyleButton',
@@ -412,18 +437,27 @@ function htmlButton(status) {
         : `<span class="cke_iconPro cke_toolgroup ${classStatus}" role="presentation">${htmlButton}</span>`;
 
     const htmlNewBlock = isNewEditor 
-        ? sepCk5 + [htmlButtonSigilo, htmlButtonReview, htmlButtonLegis, htmlButtonDitado, htmlButtonNewStyle].filter(Boolean).join(sepCk5)
+        ? sepCk5 + [htmlButtonSigilo, htmlButtonReview, htmlButtonLegis, htmlButtonDitado, htmlButtonFolha, htmlButtonNewStyle].filter(Boolean).join(sepCk5)
         : `
             <span class="cke_iconPro cke_toolgroup ${classStatus}" role="presentation">
             ${htmlButtonSigilo}
             ${htmlButtonReview}
             ${htmlButtonLegis}
             ${htmlButtonDitado}
+            ${htmlButtonFolha}
             ${htmlButtonNewStyle}
             </span>
         `;
 
+    // Estilo Avancado no CK4: os dois grupos do SEI Pro entravam separados no .cke_toolbox.
+    // Reunidos num unico grupo, o CSS os desenha como uma so capsula, igual as do CKEditor.
+    const agruparPro = !isNewEditor && !!localStorage.getItem('seiSlim_editor');
+    const groupedHtmlButton = agruparPro
+        ? `<span class="cke_iconPro cke_toolgroup cke_toolgroupPro ${classStatus}" role="presentation">${htmlButton}${htmlButtonSigilo}${htmlButtonReview}${htmlButtonLegis}${htmlButtonDitado}${htmlButtonFolha}${htmlButtonNewStyle}</span>`
+        : null;
+
     return {
+        grouped: groupedHtmlButton,
         default: blockHtmlButton, 
         tables: htmlButtonTable, 
         beforeCut: htmlButtonBeforeCut, 
@@ -438,6 +472,8 @@ function htmlButton(status) {
 function addButton(TimeOut = 9000) {
     if (TimeOut <= 0) { return; }
     setTimeout(function(){ 
+        // Os botoes passam pelo portao (htmlPro), que vem do sei-functions-pro.js pedido por $.getScript.
+        if (typeof htmlPro !== 'function') { addButton(TimeOut - 100); return; }
         if (isNewEditor) {
             // frmEditor e lido quando este script carrega. Na primeira abertura do documento (logo depois de
             // cria-lo) o editor CK5 ainda nao tinha montado o .infra-editor__editor-completo e o botao "Inserir
@@ -449,23 +485,16 @@ function addButton(TimeOut = 9000) {
             var items = $('.ck.ck-toolbar__items');
             // Fallback: quando o seletor de refer\u00EAncia n\u00E3o existe (comum entre builds
             // do CK5 customizadas), caimos no append ao container principal.
-            // Sempre sobe ate o filho direto de .ck-toolbar__items para nunca injetar
-            // botoes DENTRO de .ck-dropdown ou .ck-splitbutton (o que causava sobreposicao).
             var insertAfterOrAppend = function(selector, html) {
                 var ref = $(selector).first();
-                if (!ref.length) { items.first().append(html); return; }
-                var anchor = ref;
-                while (anchor.length && anchor.parent().length && !anchor.parent().hasClass('ck-toolbar__items')) {
-                    anchor = anchor.parent();
-                }
-                if (anchor.length && anchor.parent().hasClass('ck-toolbar__items')) {
-                    anchor.after(html);
-                } else {
-                    items.first().append(html);
-                }
+                // Ancora que e o botao de um dropdown/splitbutton (ex.: "Transformar o texto"): o vizinho certo
+                // e o item inteiro da barra. Inserido dentro do dropdown, o botao ficava por cima dos seguintes.
+                var item = ref.closest('.ck-toolbar__items').length ? ref.parentsUntil('.ck-toolbar__items').last() : $();
+                if (item.length) ref = item;
+                if (ref.length) htmlPro(ref, html, 'after'); else htmlPro(items.first(), html, 'append');
             };
-            items.first().append(htmlButton('').default);
-            insertAfterOrAppend('button[data-cke-tooltip-text="Inserir tabela"]', htmlButton('').tables);
+            htmlPro(items.first(), htmlButton('').default, 'append');
+            inserirGrupoTabelaCK5(items, htmlButton('').tables);
             insertAfterOrAppend('button[data-cke-tooltip-text="Lista numerada"]', htmlButton('').beforeList);
             insertAfterOrAppend('span.ck-file-dialog-button, button[data-cke-tooltip-text*="imagem" i]', htmlButton('').afterImage);
             // O grupo afterletters (Primeira Letra Maiuscula, Aumentar e Diminuir fonte) so estava
@@ -474,34 +503,34 @@ function addButton(TimeOut = 9000) {
             // MAIUSCULO ou minusculo".
             insertAfterOrAppend('button[data-cke-tooltip-text^="Transformar o texto"]', htmlButton('').afterletters);
             insertAfterOrAppend('button[data-cke-tooltip-text^="Inserir link ou converter"]', htmlButton('').linkSeiLote);
-            items.first().append(htmlButton('').newBlock);
+            htmlPro(items.first(), htmlButton('').newBlock, 'append');
             setClickButtons();
             initFunctions();
             try { document.dispatchEvent(new CustomEvent('spro-editor-toolbar-ready')); } catch (e) {}
         } else {
             if ( $(txaEditor).length && !$('.cke_buttonPro').length ) {
-                    if ( !$('#idEditor').length ) { $(isNewEditor ? 'body' : '#divComandos').append('<input style="display:none" type="hidden" id="idEditor">'); }
+                    if ( !$('#idEditor').length ) { htmlPro($(isNewEditor ? 'body' : '#divComandos'), '<input style="display:none" type="hidden" id="idEditor">', 'append'); }
                         $(txaEditor).each(function(index){ 
                             var idEditor = $(this).attr('id').replace('cke_', '');
                             if ( getIframeEditorPro(idEditor).contents().find('body').attr('contenteditable') == 'true' ) {
-                                $(this).find('span.cke_toolbox').append(htmlButton('').default);
-                                $(this).find('span.cke_toolgroup .cke_button__table').before(htmlButton('').tables);
-                                $(this).find('span.cke_toolgroup .cke_button__minuscula').after(htmlButton('').afterletters);
-                                $(this).find('span.cke_toolgroup .cke_button__cut').before(htmlButton('').beforeCut);
-                                $(this).find('span.cke_toolgroup .cke_button__numberedlist').before(htmlButton('').beforeList);
-                                $(this).find('span.cke_toolgroup .cke_button__base64image').after(htmlButton('').afterImage);
-                                // $(this).find('span.cke_toolgroup .cke_button__save').after(htmlButton('').afterSave);
-                                $(this).find('span.cke_toolbox').append(htmlButton('').newBlock);
+                                htmlPro($(this).find('span.cke_toolbox'), (htmlButton('').grouped || htmlButton('').default), 'append');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__table'), htmlButton('').tables, 'before');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__minuscula'), htmlButton('').afterletters, 'after');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__cut'), htmlButton('').beforeCut, 'before');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__numberedlist'), htmlButton('').beforeList, 'before');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__base64image'), htmlButton('').afterImage, 'after');
+                                // htmlPro($(this).find('span.cke_toolgroup .cke_button__save'), htmlButton('').afterSave, 'after');
+                                if (!htmlButton('').grouped) { htmlPro($(this).find('span.cke_toolbox'), htmlButton('').newBlock, 'append'); }
                                 insertFontIcon('head',getIframeEditorPro(idEditor).contents());
                             } else {
-                                $(this).find('span.cke_toolbox').append(htmlButton('disable').default);
-                                $(this).find('span.cke_toolgroup .cke_button__table').before(htmlButton('disable').tables);
-                                $(this).find('span.cke_toolgroup .cke_button__minuscula').after(htmlButton('disable').afterletters);
-                                $(this).find('span.cke_toolgroup .cke_button__cut').before(htmlButton('disable').beforeCut);
-                                $(this).find('span.cke_toolgroup .cke_button__numberedlist').before(htmlButton('disable').beforeList);
-                                $(this).find('span.cke_toolgroup .cke_button__base64image').after(htmlButton('disable').afterImage);
-                                // $(this).find('span.cke_toolgroup .cke_button__save').after(htmlButton('disable').afterSave);
-                                $(this).find('span.cke_toolbox').append(htmlButton('disable').newBlock);
+                                htmlPro($(this).find('span.cke_toolbox'), (htmlButton('disable').grouped || htmlButton('disable').default), 'append');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__table'), htmlButton('disable').tables, 'before');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__minuscula'), htmlButton('disable').afterletters, 'after');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__cut'), htmlButton('disable').beforeCut, 'before');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__numberedlist'), htmlButton('disable').beforeList, 'before');
+                                htmlPro($(this).find('span.cke_toolgroup .cke_button__base64image'), htmlButton('disable').afterImage, 'after');
+                                // htmlPro($(this).find('span.cke_toolgroup .cke_button__save'), htmlButton('disable').afterSave, 'after');
+                                if (!htmlButton('disable').grouped) { htmlPro($(this).find('span.cke_toolbox'), htmlButton('disable').newBlock, 'append'); }
                             }
                         });
                     setClickButtons();
@@ -532,6 +561,7 @@ const htmlButtonPro = (classClick, cke_class, title, icon, extraStyle = '', impo
 const setClickButtons = () => {
     $('.getTablestylesButtom').on('click',function() { if (!$(this).hasClass('cke_button_disabled')) { getSyleSelectedTable(this) } });
     $('.getQuickTableButtom').on('click',function() { if (!$(this).hasClass('cke_button_disabled')) { getQuickTable(this) } });
+    $('.getTabelaColunasButtom').on('click',function() { if (!$(this).hasClass('cke_button_disabled') && typeof getTabelaColunasButtom === 'function') { getTabelaColunasButtom(this) } });
     $('.importDocButtom').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { importDocPro(this) } });
     $('.getLinkLegisButtom').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { getLegisSEI(this) } });
     $('.getCapLetterButtom').on('click',function() { if (!$(this).hasClass('cke_button_disabled')) { convertFirstLetter(this) } });
@@ -566,6 +596,7 @@ const setClickButtons = () => {
     $('.getCtrReviewButton').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { getBoxCtrReview(this) } });
     $('.getDitadoButton').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { getBoxDitado(this) } });
     $('.getCtrDitadoButton').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { getBoxCtrDitado(this) } });
+    $('.getPaperViewButtom').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { getPaperViewButtom(this) } });
     $('.getNewStyleButton').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { getBoxStyleEditor(this) } });
     // $('.getAutoSaveButtom').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { getAutoSave(this) } });
     $('.getLegisButtom').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { initLegis(this) } });
@@ -603,13 +634,13 @@ function addStyleIframes(TimeOut = 9000) {
                 if ( $(this).is(editorTitle) || iframe.find('body').attr('contenteditable') == 'true' ) setOnBodyActs(iframe);
             });
             setCKEDITOR_instances();
-            $('head').append("<style type='text/css' data-style='seipro'> "
+            estiloPro(document, 'seipro', " "
                             +"  .divAlignText { display:none; background-image: -webkit-linear-gradient(top,#fff,#e4e4e4); position: absolute; display: initial; margin-top: 25px; box-shadow: 0 0 3px rgba(0,0,0,.15); border-radius: 3px; border: 1px solid #b6b6b6; }"
                             +"  .divQuickTable { display:none; position: absolute; background: #f1f1f1; display: initial; margin-top: 25px; box-shadow: 0 0 3px rgba(0,0,0,.15); border-radius: 3px; border: 1px solid #b6b6b6; }"
                             +"  .divQuickTable td { height: 15px; width: 15px; border: 1px solid #ccc; background: #fff; }"
                             +"  .divQuickTable .quickTableInfo { text-align: center; padding: 5px; color: #777; }"
                             +"  .divQuickTable .td_hover { background: #72bae2; }"
-                            +"</style>");
+                            );
             
         } else {
             addStyleIframes(TimeOut - 100);
@@ -619,8 +650,9 @@ function addStyleIframes(TimeOut = 9000) {
 }
 // CSS do SEI Pro no conteudo do documento. escuro: inclui a cor de texto do modo escuro (so no documento
 // isolado do iframe do CK4; no CK5 o conteudo divide a pagina com a interface do editor).
+// So o CSS: quem insere e o estiloPro, com a marca data-style="seipro".
 function cssConteudoSEIPro(escuro) {
-    return '<style type="text/css" data-style="seipro"> \n'
+    return ' \n'
                                     +(escuro ? '   * { color: #fbfbfe; } \n' : '')
                                     +'   span.checkboxSEI {cursor: pointer;} \n'
                                     +'   p .ancoraSei { background: #e4e4e4; } \n'
@@ -630,6 +662,13 @@ function cssConteudoSEIPro(escuro) {
                                     +'   html.dark-mode p .ancoraSei, \n'
                                     +'   html.dark-mode p.Item_Nivel1 { \n'
                                     +'       background-color: #e5e5e566 !important;  \n'
+                                    +'   } \n'
+                                    +'   html.dark-mode p .legis, html.dark-mode p .legis *, \n'
+                                    +'   html.dark-mode p[contenteditable="false"], html.dark-mode p[contenteditable="false"] *, \n'
+                                    +'   html.dark-mode span.sigiloSEI, html.dark-mode span.sigiloSEI *, \n'
+                                    +'   html.dark-mode p .alert, html.dark-mode p .alert *, \n'
+                                    +'   html.dark-mode p .error, html.dark-mode p .error * { \n'
+                                    +'       color: #202123;  \n'
                                     +'   } \n'
                                     +'   html.dark-mode .dark-mode-color-black, \n'
                                     +'   html.dark-mode .dark-mode-color-black * { \n'
@@ -667,19 +706,47 @@ function cssConteudoSEIPro(escuro) {
                                     +'   span.reviewSeiPro[data-comment][data-review="add"]:before { content: "\\f075";font-family: \'Font Awesome 5 '+(isSeiSlim ? 'Pro' : 'Free')+'\';color: #e9af68;font-size: 80%;font-weight: bold;margin: -8px 0px 0 -13px;position: absolute;transform: scale(-1, 1);} \n'
                                     +'   html.dark-mode .cke_copyformatting_active { cursor: url("data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIiA/Pgo8IURPQ1RZUEUgc3ZnIFBVQkxJQyAiLS8vVzNDLy9EVEQgU1ZHIDEuMS8vRU4iICJodHRwOi8vd3d3LnczLm9yZy9HcmFwaGljcy9TVkcvMS4xL0RURC9zdmcxMS5kdGQiPgo8c3ZnIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHZlcnNpb249IjEuMSIgd2lkdGg9IjEzLjY0MDMyODc0MzE5OTIzNCIgaGVpZ2h0PSIxNi4xMjAwMDAwMDAwMDAwMDUiIHZpZXdCb3g9IjMxNC42Njk2NzEyNTY4MDA3NyAzMTEuOTQgMTMuNjQwMzI4NzQzMTk5MjM0IDE2LjEyMDAwMDAwMDAwMDAwNSIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+CjxkZXNjPkNyZWF0ZWQgd2l0aCBGYWJyaWMuanMgNC42LjA8L2Rlc2M+CjxkZWZzPgo8L2RlZnM+CjxnIHRyYW5zZm9ybT0ibWF0cml4KDAuMDYgMCAwIDAuMDYgMzI0LjU3IDMyMCkiIGlkPSJ3MGQwNHhBNjhSaG1qYldBZWQyTmgiICA+CjxwYXRoIHN0eWxlPSJzdHJva2U6IG5vbmU7IHN0cm9rZS13aWR0aDogMTsgc3Ryb2tlLWRhc2hhcnJheTogbm9uZTsgc3Ryb2tlLWxpbmVjYXA6IGJ1dHQ7IHN0cm9rZS1kYXNob2Zmc2V0OiAwOyBzdHJva2UtbGluZWpvaW46IG1pdGVyOyBzdHJva2UtbWl0ZXJsaW1pdDogNDsgZmlsbDogcmdiKDI1NSwyNTUsMjU1KTsgZmlsbC1ydWxlOiBldmVub2RkOyBvcGFjaXR5OiAxOyIgdmVjdG9yLWVmZmVjdD0ibm9uLXNjYWxpbmctc3Ryb2tlIiAgdHJhbnNmb3JtPSIgdHJhbnNsYXRlKC0xNTEsIC0xMjYpIiBkPSJNIDE3MCAxNCBMIDIwMC4wMDc1MzcgMTQgQyAyMDIuNzY5MDU3IDE0IDIwNSAxMS43NjM2NDkzIDIwNSA5LjAwNDk3MDkyIEwgMjA1IDQuOTk1MDI5MDggQyAyMDUgMi4yMzM4MjIxMiAyMDIuNzY0Nzk4IDAgMjAwLjAwNzUzNyAwIEwgMTAxLjk5MjQ2MyAwIEMgOTkuMjMwOTQzMSAwIDk3IDIuMjM2MzUwNjkgOTcgNC45OTUwMjkwOCBMIDk3IDkuMDA0OTcwOTIgQyA5NyAxMS43NjYxNzc5IDk5LjIzNTIwMTcgMTQgMTAxLjk5MjQ2MyAxNCBMIDEzMyAxNCBMIDEzMyAyMzggTCAxMDEuOTkyNDYzIDIzOCBDIDk5LjIzMDk0MzEgMjM4IDk3IDI0MC4yMzYzNTEgOTcgMjQyLjk5NTAyOSBMIDk3IDI0Ny4wMDQ5NzEgQyA5NyAyNDkuNzY2MTc4IDk5LjIzNTIwMTcgMjUyIDEwMS45OTI0NjMgMjUyIEwgMjAwLjAwNzUzNyAyNTIgQyAyMDIuNzY5MDU3IDI1MiAyMDUgMjQ5Ljc2MzY0OSAyMDUgMjQ3LjAwNDk3MSBMIDIwNSAyNDIuOTk1MDI5IEMgMjA1IDI0MC4yMzM4MjIgMjAyLjc2NDc5OCAyMzggMjAwLjAwNzUzNyAyMzggTCAxNzAgMjM4IEwgMTcwIDE0IFoiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgLz4KPC9nPgo8ZyB0cmFuc2Zvcm09Im1hdHJpeCgwLjA2IDAgMCAwLjA2IDMxOCAzMTkuNDgpIiBpZD0iNjlfbUZlWUc0MzlsTGM2X3FqUHlhIiAgPgo8cGF0aCBzdHlsZT0ic3Ryb2tlOiBub25lOyBzdHJva2Utd2lkdGg6IDE7IHN0cm9rZS1kYXNoYXJyYXk6IG5vbmU7IHN0cm9rZS1saW5lY2FwOiBidXR0OyBzdHJva2UtZGFzaG9mZnNldDogMDsgc3Ryb2tlLWxpbmVqb2luOiBtaXRlcjsgc3Ryb2tlLW1pdGVybGltaXQ6IDQ7IGZpbGw6IHJnYigyNTUsMjU1LDI1NSk7IGZpbGwtcnVsZTogZXZlbm9kZDsgb3BhY2l0eTogMTsiIHZlY3Rvci1lZmZlY3Q9Im5vbi1zY2FsaW5nLXN0cm9rZSIgIHRyYW5zZm9ybT0iIHRyYW5zbGF0ZSgtNDcuNTcsIC0xMTcuNzgpIiBkPSJNIDY1IDIyMi4yODA4MjkgQyA2MC42MTMxMTc2IDIyMi4yODA4MjkgNTYuMzc0MjE2MiAyMjIuMjgwODI4IDUyLjk5OTk5OTUgMjIyLjI4MDgyOCBMIDUzIDE3MCBMIDQyIDE3MCBMIDQyIDIyMi41NjA1OTMgQyAzOC42MTMwMjQ2IDIyMi41NjA1OTMgMzQuMzc2MzMwOCAyMjIuNTYwNTkzIDMwLjAwMDAwMDUgMjIyLjU2MDU5NCBMIDMwIDE3MCBMIDE5IDE3MCBMIDE5IDIyMi41NjA1OTUgQyAxNi4zMjQ4NjUgMjIyLjU2MDU5NSAxMy44NDYzMzY5IDIyMi41NjA1OTUgMTEuNzYxMjcyNSAyMjIuNTYwNTk2IEMgLTAuMzY5NTg2NDM4IDIyMi41NjA1OTkgMS4yODM4MTc0NiAyMTEuNTA5MzEzIDEuMjgzODE3NDYgMjExLjUwOTMxMyBDIDEuMjgzODE3NDYgMjExLjUwOTMxMyAwLjM4OTY4OTk0NCAxNzcuNzU2IDAuMzk2NTcxMjc3IDE1OCBMIDk0Ljc0MDgyMzIgMTU4IEMgOTQuNzM5MjczNiAxNzcuNzkzMDg5IDkzLjg1MzUzOTYgMjExLjIyOTU0OCA5My44NTM1Mzk2IDIxMS4yMjk1NDggQyA5My44NTM1Mzk2IDIxMS4yMjk1NDggOTUuNTA2OTQzNSAyMjIuMjgwODM0IDgzLjM3NjA4NDUgMjIyLjI4MDgzMSBDIDgxLjI1NTM3ODIgMjIyLjI4MDgzIDc4LjcyNzY0MTUgMjIyLjI4MDgzIDc2LjAwMDAwMDIgMjIyLjI4MDgzIEwgNzYgMTcwIEwgNjUgMTcwIEwgNjUgMjIyLjI4MDgyOSBaIE0gMC41NzQ1MzQwMzYgMTQ3IEMgMC41Nzk3NjgzODcgMTQ2Ljg5NjE0OSAwLjU4NTEzMTYzOCAxNDYuNzk0NzU1IDAuNTkwNjI1NTE0IDE0Ni42OTU4NjYgQyAxLjI4MzgxNzQ4IDEzNC4yMTg0MDkgLTAuNzk3MTEyMjg2IDEyMi40MzQxNDYgMTYuODc5MjgxNiAxMTYuMTk1NDIyIEMgMzQuNTU1Njc1NSAxMDkuOTU2Njk4IDI4LjY2NjI1MzYgMTA3LjUzMDUyMiAzMC4zOTc4NzkyIDk1Ljc0NjI1NzYgQyAzMi4xMjk1MDQ4IDgzLjk2MTk5MyAyNS44OTIxMjk4IDc4LjA2OTg2MyAyNS44OTIxMzE1IDQ0Ljc5NjY0OTYgQyAyNS44OTIxMzMgMTcuOTYwNzIwNiAzOC41MTY5NDY3IDEzLjkyMjAxNzMgNDUuNTIyMDkzOSAxMy4zNjM3NjE3IEMgNDUuNjA4OTgxNCAxMy4xMzQwNzI3IDQ1LjcwMDI1MDYgMTMuMDE2NDM5MSA0NS43OTYwNjMxIDEzLjAxNjQzOTEgQyA0OS44MzcyMDU2IDEzLjAxNjQzODkgNjkuMjQ1MjIzNyAxMS4yNDM2NzEzIDY5LjI0NTIyNTUgNDQuNTE2ODg0NyBDIDY5LjI0NTIyNzMgNzcuNzkwMDk4MiA2My4wMDc4NTIzIDgzLjY4MjIyODEgNjQuNzM5NDc3OCA5NS40NjY0OTI4IEMgNjYuNDcxMTAzNCAxMDcuMjUwNzU3IDYwLjU4MTY4MTUgMTA5LjY3NjkzMyA3OC4yNTgwNzU0IDExNS45MTU2NTcgQyA5NS45MzQ0NjkzIDEyMi4xNTQzODEgOTMuODUzNTM5NSAxMzMuOTM4NjQ0IDk0LjU0NjczMTUgMTQ2LjQxNjEwMSBDIDk0LjU1NzA1ODYgMTQ2LjYwMTk4OSA5NC41NjY5MjQyIDE0Ni43OTY3MjQgOTQuNTc2MzM5NyAxNDcgTCAwLjU3NDUzNDAzNiAxNDcgWiBNIDQ3LjUgNDEgQyA1Mi4xOTQ0MjA0IDQxIDU2IDM3LjE5NDQyMDQgNTYgMzIuNSBDIDU2IDI3LjgwNTU3OTYgNTIuMTk0NDIwNCAyNCA0Ny41IDI0IEMgNDIuODA1NTc5NiAyNCAzOSAyNy44MDU1Nzk2IDM5IDMyLjUgQyAzOSAzNy4xOTQ0MjA0IDQyLjgwNTU3OTYgNDEgNDcuNSA0MSBaIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CjwvZz4KPC9zdmc+") 12 1, auto !important; } \n'
                                     +'   .cke_copyformatting_active { cursor: url("data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+Cjxzdmcgd2lkdGg9IjE2cHgiIGhlaWdodD0iMTZweCIgdmlld0JveD0iMCAwIDIwNSAyNTIiIHZlcnNpb249IjEuMSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB4bWxuczp4bGluaz0iaHR0cDovL3d3dy53My5vcmcvMTk5OS94bGluayI+CiAgICA8dGl0bGU+Y3Vyc29yPC90aXRsZT4KICAgIDxkZXNjPjwvZGVzYz4KICAgIDxkZWZzPjwvZGVmcz4KICAgIDxnIGlkPSJQYWdlLTQiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxIiBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiPgogICAgICAgIDxnIGlkPSJBcnRib2FyZC0xIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgtNDkuMDAwMDAwLCAtMi4wMDAwMDApIiBmaWxsPSIjMDAwMDAwIj4KICAgICAgICAgICAgPGcgaWQ9ImN1cnNvciIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNDkuMDAwMDAwLCAyLjAwMDAwMCkiPgogICAgICAgICAgICAgICAgPHBhdGggZD0iTTE3MCwxNCBMMjAwLjAwNzUzNywxNCBDMjAyLjc2OTA1NywxNCAyMDUsMTEuNzYzNjQ5MyAyMDUsOS4wMDQ5NzA5MiBMMjA1LDQuOTk1MDI5MDggQzIwNSwyLjIzMzgyMjEyIDIwMi43NjQ3OTgsMCAyMDAuMDA3NTM3LDAgTDEwMS45OTI0NjMsMCBDOTkuMjMwOTQzMSwwIDk3LDIuMjM2MzUwNjkgOTcsNC45OTUwMjkwOCBMOTcsOS4wMDQ5NzA5MiBDOTcsMTEuNzY2MTc3OSA5OS4yMzUyMDE3LDE0IDEwMS45OTI0NjMsMTQgTDEzMywxNCBMMTMzLDIzOCBMMTAxLjk5MjQ2MywyMzggQzk5LjIzMDk0MzEsMjM4IDk3LDI0MC4yMzYzNTEgOTcsMjQyLjk5NTAyOSBMOTcsMjQ3LjAwNDk3MSBDOTcsMjQ5Ljc2NjE3OCA5OS4yMzUyMDE3LDI1MiAxMDEuOTkyNDYzLDI1MiBMMjAwLjAwNzUzNywyNTIgQzIwMi43NjkwNTcsMjUyIDIwNSwyNDkuNzYzNjQ5IDIwNSwyNDcuMDA0OTcxIEwyMDUsMjQyLjk5NTAyOSBDMjA1LDI0MC4yMzM4MjIgMjAyLjc2NDc5OCwyMzggMjAwLjAwNzUzNywyMzggTDE3MCwyMzggTDE3MCwxNCBaIiBpZD0iQ29tYmluZWQtU2hhcGUiPjwvcGF0aD4KICAgICAgICAgICAgICAgIDxwYXRoIGQ9Ik02NSwyMjIuMjgwODI5IEM2MC42MTMxMTc2LDIyMi4yODA4MjkgNTYuMzc0MjE2MiwyMjIuMjgwODI4IDUyLjk5OTk5OTUsMjIyLjI4MDgyOCBMNTMsMTcwIEw0MiwxNzAgTDQyLDIyMi41NjA1OTMgQzM4LjYxMzAyNDYsMjIyLjU2MDU5MyAzNC4zNzYzMzA4LDIyMi41NjA1OTMgMzAuMDAwMDAwNSwyMjIuNTYwNTk0IEwzMCwxNzAgTDE5LDE3MCBMMTksMjIyLjU2MDU5NSBDMTYuMzI0ODY1LDIyMi41NjA1OTUgMTMuODQ2MzM2OSwyMjIuNTYwNTk1IDExLjc2MTI3MjUsMjIyLjU2MDU5NiBDLTAuMzY5NTg2NDM4LDIyMi41NjA1OTkgMS4yODM4MTc0NiwyMTEuNTA5MzEzIDEuMjgzODE3NDYsMjExLjUwOTMxMyBDMS4yODM4MTc0NiwyMTEuNTA5MzEzIDAuMzg5Njg5OTQ0LDE3Ny43NTYgMC4zOTY1NzEyNzcsMTU4IEw5NC43NDA4MjMyLDE1OCBDOTQuNzM5MjczNiwxNzcuNzkzMDg5IDkzLjg1MzUzOTYsMjExLjIyOTU0OCA5My44NTM1Mzk2LDIxMS4yMjk1NDggQzkzLjg1MzUzOTYsMjExLjIyOTU0OCA5NS41MDY5NDM1LDIyMi4yODA4MzQgODMuMzc2MDg0NSwyMjIuMjgwODMxIEM4MS4yNTUzNzgyLDIyMi4yODA4MyA3OC43Mjc2NDE1LDIyMi4yODA4MyA3Ni4wMDAwMDAyLDIyMi4yODA4MyBMNzYsMTcwIEw2NSwxNzAgTDY1LDIyMi4yODA4MjkgWiBNMC41NzQ1MzQwMzYsMTQ3IEMwLjU3OTc2ODM4NywxNDYuODk2MTQ5IDAuNTg1MTMxNjM4LDE0Ni43OTQ3NTUgMC41OTA2MjU1MTQsMTQ2LjY5NTg2NiBDMS4yODM4MTc0OCwxMzQuMjE4NDA5IC0wLjc5NzExMjI4NiwxMjIuNDM0MTQ2IDE2Ljg3OTI4MTYsMTE2LjE5NTQyMiBDMzQuNTU1Njc1NSwxMDkuOTU2Njk4IDI4LjY2NjI1MzYsMTA3LjUzMDUyMiAzMC4zOTc4NzkyLDk1Ljc0NjI1NzYgQzMyLjEyOTUwNDgsODMuOTYxOTkzIDI1Ljg5MjEyOTgsNzguMDY5ODYzIDI1Ljg5MjEzMTUsNDQuNzk2NjQ5NiBDMjUuODkyMTMzLDE3Ljk2MDcyMDYgMzguNTE2OTQ2NywxMy45MjIwMTczIDQ1LjUyMjA5MzksMTMuMzYzNzYxNyBDNDUuNjA4OTgxNCwxMy4xMzQwNzI3IDQ1LjcwMDI1MDYsMTMuMDE2NDM5MSA0NS43OTYwNjMxLDEzLjAxNjQzOTEgQzQ5LjgzNzIwNTYsMTMuMDE2NDM4OSA2OS4yNDUyMjM3LDExLjI0MzY3MTMgNjkuMjQ1MjI1NSw0NC41MTY4ODQ3IEM2OS4yNDUyMjczLDc3Ljc5MDA5ODIgNjMuMDA3ODUyMyw4My42ODIyMjgxIDY0LjczOTQ3NzgsOTUuNDY2NDkyOCBDNjYuNDcxMTAzNCwxMDcuMjUwNzU3IDYwLjU4MTY4MTUsMTA5LjY3NjkzMyA3OC4yNTgwNzU0LDExNS45MTU2NTcgQzk1LjkzNDQ2OTMsMTIyLjE1NDM4MSA5My44NTM1Mzk1LDEzMy45Mzg2NDQgOTQuNTQ2NzMxNSwxNDYuNDE2MTAxIEM5NC41NTcwNTg2LDE0Ni42MDE5ODkgOTQuNTY2OTI0MiwxNDYuNzk2NzI0IDk0LjU3NjMzOTcsMTQ3IEwwLjU3NDUzNDAzNiwxNDcgWiBNNDcuNSw0MSBDNTIuMTk0NDIwNCw0MSA1NiwzNy4xOTQ0MjA0IDU2LDMyLjUgQzU2LDI3LjgwNTU3OTYgNTIuMTk0NDIwNCwyNCA0Ny41LDI0IEM0Mi44MDU1Nzk2LDI0IDM5LDI3LjgwNTU3OTYgMzksMzIuNSBDMzksMzcuMTk0NDIwNCA0Mi44MDU1Nzk2LDQxIDQ3LjUsNDEgWiIgaWQ9IkNvbWJpbmVkLVNoYXBlIj48L3BhdGg+CiAgICAgICAgICAgIDwvZz4KICAgICAgICA8L2c+CiAgICA8L2c+Cjwvc3ZnPgo=") 12 1, auto !important; } \n'
-                                    +'</style>\n';
+                                    +'';
+}
+// CK5 (SEI 5): botoes de tabela do SEI Pro (Tabela Rapida, estilo, colunas em %) num grupo proprio, logo
+// DEPOIS do menu "Inserir tabela". Antes entravam com .after() no <button> do menu, ou seja, DENTRO do
+// div.ck-dropdown, entre o botao e o painel: a barra do CK5 nao os enxergava como itens, e ao quebrar linha
+// (tela estreita) eles se sobrepunham e so "Adicionar estilo" aparecia. O grupo e inline-flex sem quebra
+// interna: os botoes andam juntos, e a grade da Tabela Rapida se posiciona em relacao a ele.
+// Marcacao so pelo htmlPro (DOM seguro); o grupo e o <style> sao construidos por DOM API.
+function inserirGrupoTabelaCK5(items, htmlTabela) {
+    if (!document.querySelector('style[data-style="seipro-grupo-tabela"]')) {
+        estiloPro(document, 'seipro-grupo-tabela',
+            '.ck.ck-toolbar .spro-grupo-tabela{display:inline-flex;flex-wrap:nowrap;align-items:center;position:relative;flex:none}' +
+            '.ck.ck-toolbar .spro-grupo-tabela>.ck-button{flex:none}' +
+            '.ck.ck-toolbar .spro-grupo-tabela>.divQuickTable{position:absolute;top:100%;left:0;margin-top:2px;z-index:1000;' +
+            'background:#f1f1f1;box-shadow:0 0 3px rgba(0,0,0,.15);border-radius:3px;border:1px solid #b6b6b6}' +
+            '.ck.ck-toolbar .spro-grupo-tabela>.divQuickTable td{height:15px;width:15px;border:1px solid #ccc;background:#fff}' +
+            '.ck.ck-toolbar .spro-grupo-tabela>.divQuickTable .quickTableInfo{text-align:center;padding:5px;color:#777}' +
+            '.ck.ck-toolbar .spro-grupo-tabela>.divQuickTable .td_hover{background:#72bae2}');
+    }
+    var grupo = document.createElement('span');
+    grupo.className = 'spro-grupo-tabela';
+    grupo.setAttribute('role', 'group');
+    grupo.setAttribute('aria-label', 'Tabela (SEI Pro)');
+    htmlPro($(grupo), htmlTabela);
+    var botaoMenu = $('button[data-cke-tooltip-text="Inserir tabela"]').first();
+    var menu = botaoMenu.closest('.ck-dropdown');
+    if (menu.length) menu[0].after(grupo);
+    else if (botaoMenu.length) botaoMenu[0].after(grupo);
+    else items.first()[0].appendChild(grupo);
 }
 // CK5 (SEI 5): uma vez por pagina, no head do proprio documento do editor.
 function addStyleConteudoCK5Pro() {
     if ( $('head').find('style[data-style="seipro"]').length == 0 ) {
-        $('head').append(cssConteudoSEIPro(false));
+        estiloPro(document, 'seipro', cssConteudoSEIPro(false));
     }
 }
 // CSS do SEI Pro no documento de um iframe do editor CK4 (uma vez por documento: o <style data-style="seipro"> marca).
 // Chamado no boot por addStyleIframes e, depois, pelo contentDom de cada instancia (setStyleInstanceSEI).
 function addStyleIframeSEIPro(iframe) {
     if ( iframe.find('head').find('style[data-style="seipro"]').length == 0 ) {
-        iframe.find('head').append(cssConteudoSEIPro(localStorage.getItem('darkModePro')));
+        estiloPro(iframe, 'seipro', cssConteudoSEIPro(localStorage.getItem('darkModePro')));
         if (localStorage.getItem('darkModePro')) {
             iframe.find('html').addClass('dark-mode');
             // As classes dark-mode-color-* so tem efeito no modo escuro (regras html.dark-mode acima).
@@ -760,7 +827,7 @@ function toggleCheckboxSEI(el) {
     $(el).toggleClass('checked', marcar);
     if (editor) editor.fire('saveSnapshot');
 }
-// getInsertCheckboxButtom() foi extraido para js/modules/editor/checkbox.js
+// getInsertCheckboxButtom() foi extraido para editor/ (TS)
 // (carregado antes deste monolito via SeiProEditorAdapter.loadModules).
 function repairBugChrome116(iframe) {
     if (!!window.chrome) {
@@ -787,7 +854,7 @@ function setOnBodyActs(iframe) {
             hideReviewTips(iframe);
         }
         removeDataCkeSavedImg();
-        hideQuickTable();
+        chamarRecursoTsPro('hideQuickTable');
         setActionCheckbox(iframe);
         setTimeout(() => {
             setOnKeyEditor();
@@ -797,9 +864,9 @@ function setOnBodyActs(iframe) {
     }).on('blur.bodyActsPro', function(e) {
         hideLinkTips(iframe);
         hideReviewTips(iframe);
-        hideQuickTable();
+        chamarRecursoTsPro('hideQuickTable');
         removeCopyStyle();
-        closeAlignText();
+        chamarRecursoTsPro('closeAlignText');
     });
 }
 function initCKEDITOR_SEIPRO(e, TimeOut = 9000) {
@@ -807,7 +874,7 @@ function initCKEDITOR_SEIPRO(e, TimeOut = 9000) {
     if (typeof oEditor !== 'undefined') { 
         applyCopyStyle();
         activeIconsSelectedText();
-        closeAlignText();
+        chamarRecursoTsPro('closeAlignText');
     } else {
         if (TimeOut == 9000) {
             var force = CKEDITOR.instances[$(e.currentTarget).attr('data-editor')];
@@ -822,13 +889,13 @@ function initCKEDITOR_SEIPRO(e, TimeOut = 9000) {
 function setDarkModeCkePanel() {
     var iframeCkePanel = $('iframe.cke_panel_frame').contents();
     if (localStorage.getItem('darkModePro') && iframeCkePanel.find('style[data-style="seipro"]').length == 0) {
-    iframeCkePanel.find('head').append('<style type="text/css" data-style="seipro">\n'+
+    estiloPro(iframeCkePanel, 'seipro', '\n'+
         '  body { background-color: #202123 !important; }\n'+
         '  .cke_panel_block * { background: #202123; border: none !important; color: #fff; box-shadow: none !important; text-shadow: none !important;}\n'+
         '  .cke_panel_block a[onclick*="Fundo"] p { background-color: #6f7071; }\n'+
         '  .cke_panel_block a:hover, .cke_panel_block a:hover p { background-color: #017fff !important; }\n'+
         '  .cke_panel_block .cke_selected *  { background: transparent; color: #202123 !important; }\n'+
-        '</style>');
+        '');
     }
 }
 function repareBgTableColor(iframe) {
@@ -988,7 +1055,7 @@ function getAllTextEditor(extract_number = false) {
     for (var id in CKEDITOR.instances) {
         textEditor += extract_number 
             ? extrairTextoComNumeracao(CKEDITOR.instances[id].getData())
-            : $('<div>').html(CKEDITOR.instances[id].getData()).text();
+            : lerHtmlPro('<div>'+CKEDITOR.instances[id].getData()+'</div>').text();
     }
 return textEditor
 }
@@ -1078,8 +1145,8 @@ function getAutoSave(this_) {
     */
 }
 // Adiciona quebra de pagina
-// getPageBreak() -> js/modules/editor/page-break.js
-// getSessionBreak() -> js/modules/editor/session-break.js
+// getPageBreak() -> editor/ (TS)
+// getSessionBreak() -> editor/ (TS)
 // (extraidos; carregados antes deste monolito via loadModules)
 function setNextElemEditor(element, callback = false) {
     var editorIfm = $('iframe[title*="'+idEditor+'"]');
@@ -1090,12 +1157,12 @@ function setNextElemEditor(element, callback = false) {
     if (selEnd[0] != element[0]) setNextElemEditor(element.next(), callback);
 }
 // Altera o alinhamento do texto
-// setAlignText() -> js/modules/editor/ (extraido para modulo)
-// openAlignText() -> js/modules/editor/ (extraido para modulo)
-// closeAlignText() -> js/modules/editor/ (extraido para modulo)
+// setAlignText() -> editor/ (TS)
+// openAlignText() -> editor/ (TS)
+// closeAlignText() -> editor/ (TS)
 
 // Modifica o tamanho da fonte
-// changeFontSize() -> js/modules/editor/ (extraido para modulo)
+// changeFontSize() -> editor/ (TS)
 // Adiciona/Remove marca de sigilo
 // getMarkSigilo() -> js/modules/editor/ (extraido para modulo)
 // getTarjaSigilo() -> js/modules/editor/ (extraido para modulo)
@@ -1159,12 +1226,12 @@ function getElementStyleSelected(element) {
     var superscript = (element.closest('sup').length) ? true : false;
     return {fontSize: fontSize, color: color, backgroundColor: backgroundColor, bold: bold, underline: underline, italic: italic, strike: strike, subscript: subscript, superscript: superscript}
 }
-// setCopyStyle() -> js/modules/editor/ (extraido para modulo)
-// actionCopyStyle() -> js/modules/editor/ (extraido para modulo)
-// getCopyStyle() -> js/modules/editor/ (extraido para modulo)
-// applyCopyStyle() -> js/modules/editor/ (extraido para modulo)
-// removeCopyStyle() -> js/modules/editor/ (extraido para modulo)
-// menuCopyStyle() -> js/modules/editor/ (extraido para modulo)
+// setCopyStyle() -> editor/ (TS)
+// actionCopyStyle() -> editor/ (TS)
+// getCopyStyle() -> editor/ (TS)
+// applyCopyStyle() -> editor/ (TS)
+// removeCopyStyle() -> editor/ (TS)
+// menuCopyStyle() -> editor/ (TS)
 // menuBlockEdition() -> js/modules/editor/ (extraido para modulo)
 function stylesEditorKeystroke() {
     if (getOptionsPro('stylesEditor')) {
@@ -1175,7 +1242,6 @@ function stylesEditorKeystroke() {
                     var element = $(select.$);
                     if (element.is('p')) {
                         element.attr('class',v);
-                        if (typeof SeiProEstilosFrequentes !== 'undefined') SeiProEstilosFrequentes.registrarUsoEstilo(v);
                     } 
                 }
             });
@@ -1197,7 +1263,7 @@ function stylesEditorKeystroke() {
         if (getOptionsPro('stylesEditor')) {
             $('a.cke_combo_button[href*="Estilos de Format"]').on('click',function(){
                 var ckePanel = $('iframe[class="cke_panel_frame"]').contents();
-                var style = '<style type="text/css" data-style="seipro-styleeditor">'+
+                var style = ''+
                             '   .cke_panel_listItem a p {'+
                             '       overflow: hidden;'+
                             '   }'+
@@ -1215,9 +1281,9 @@ function stylesEditorKeystroke() {
                             '       opacity: 0.5;'+
                             '       top: calc(50% - 10px);'+
                             '   }'+
-                            '</style>';
+                            '';
                 if (ckePanel.find('style[data-style="seipro-styleeditor"]').length == 0) {
-                    ckePanel.find('head').append(style);
+                    estiloPro(ckePanel, 'seipro-styleeditor', style);
                 }
                     ckePanel.find('sup').remove();
                     var isMac = navigator.platform.toUpperCase().indexOf('MAC') !== -1 ? true : false;
@@ -1234,7 +1300,7 @@ function stylesEditorKeystroke() {
                             } else if (getConfigValue('combinacaoteclas') == 'combinacaoteclas_4') {
                                 combinacaoteclas = isMac ? 'OPTION + SHIFT' : 'ALT + SHIFT';
                             }
-                            ckePanel.find('li.cke_panel_listItem a[title="'+v+'"]').prepend('<sup>'+combinacaoteclas+' + <strong>'+String.fromCharCode(key)+'</strong></sup>');
+                            htmlPro(ckePanel.find('li.cke_panel_listItem a[title="'+v+'"]'), '<sup>'+combinacaoteclas+' + <strong>'+String.fromCharCode(key)+'</strong></sup>', 'prepend');
                         }
                     });
             });
@@ -1304,11 +1370,11 @@ function editImgPro( editor ) {
 }
 
 // Adiciona tabela rapida
-// hideQuickTable() -> js/modules/editor/ (extraido para modulo)
-// quickTableOver() -> js/modules/editor/ (extraido para modulo)
-// getQuickTable() -> js/modules/editor/ (extraido para modulo)
+// hideQuickTable() -> editor/ (TS)
+// quickTableOver() -> editor/ (TS)
+// getQuickTable() -> editor/ (TS)
 
-// quickTableClick() -> js/modules/editor/ (extraido para modulo)
+// quickTableClick() -> editor/ (TS)
 
 //// Insere estilo clean a tabela selecionada do documento
 function detectSyleSelectedTable(editor) {
@@ -1333,24 +1399,24 @@ function activeIconsSelectedText() {
         $('#cke_'+idEditor).find('.getCapLetterButtom').addClass('cke_button_disabled');
     }
 }
-// getSyleSelectedTable() -> js/modules/editor/ (extraido para modulo)
-// changeColorTable() -> js/modules/editor/ (extraido para modulo)
+// getSyleSelectedTable() -> editor/ (TS)
+// changeColorTable() -> editor/ (TS)
 // Mantido por compat com initFunctions(); di\u00E1logo jQuery UI em openDialogSyleTable().
-// getDialogSyleTable() -> js/modules/editor/ (extraido para modulo)
+// getDialogSyleTable() -> editor/ (TS)
 
-// buildHtmlSyleTable() -> js/modules/editor/ (extraido para modulo)
+// buildHtmlSyleTable() -> editor/ (TS)
 
-// openDialogSyleTable() -> js/modules/editor/ (extraido para modulo)
-// getSyleTable() -> js/modules/editor/ (extraido para modulo)
-// setSyleTable() -> js/modules/editor/ (extraido para modulo)
+// openDialogSyleTable() -> editor/ (TS)
+// getSyleTable() -> editor/ (TS)
+// setSyleTable() -> editor/ (TS)
 
 //// INSERE LINK DE NORMAS
-// sendLegisSEI() -> js/modules/editor/ (extraido para modulo)
-// insertLegisSEI() -> js/modules/editor/ (extraido para modulo)
-// getLegisSEI() -> js/modules/editor/ (extraido para modulo)
-// getSearchLegisMore() -> js/modules/editor/ (extraido para modulo)
-// getSearchLegis() -> js/modules/editor/ (extraido para modulo)
-// getDialogLegisSEI() -> js/modules/editor/ (extraido para modulo)
+// sendLegisSEI() -> editor/ (TS)
+// insertLegisSEI() -> editor/ (TS)
+// getLegisSEI() -> editor/ (TS)
+// getSearchLegisMore() -> editor/ (TS)
+// getSearchLegis() -> editor/ (TS)
+// getDialogLegisSEI() -> editor/ (TS)
 // convertFirstLetter() -> js/modules/editor/cap-letter.js (PORTADO p/ CK5)
 
 // getCitacaoDocumento() -> js/modules/editor/ (extraido para modulo)
@@ -1358,24 +1424,24 @@ function activeIconsSelectedText() {
 // insertCitacaoDocumento() -> js/modules/editor/ (extraido para modulo)
 
 // INSERE NOTAS DE RODAPE
-// getNotaRodape() -> js/modules/editor/ (extraido para modulo)
+// getNotaRodape() -> editor/ (TS)
 // Mantemos o nome antigo para compatibilidade com initFunctions() -- em CK4/CK5
 // o di\u00E1logo agora eh jQuery UI, registrado sob demanda ao clicar no bot\u00E3o.
-// getDialogNotaRodape() -> js/modules/editor/ (extraido para modulo)
+// getDialogNotaRodape() -> editor/ (TS)
 
 /**
  * Abre o di\u00E1logo de inser\u00E7\u00E3o de nota de rodap\u00E9 (jQuery UI). Substitui o antigo
  * CKEDITOR.dialog -- compat\u00EDvel com CK4 e CK5 via adapter.
  */
-// openDialogNotaRodape() -> js/modules/editor/ (extraido para modulo)
-// removeNtRodape() -> js/modules/editor/ (extraido para modulo)
-// updateNrABNT() -> js/modules/editor/ (extraido para modulo)
-// insertNtRodape() -> js/modules/editor/ (extraido para modulo)
-// updateNtRodape() -> js/modules/editor/ (extraido para modulo)
+// openDialogNotaRodape() -> editor/ (TS)
+// removeNtRodape() -> editor/ (TS)
+// updateNrABNT() -> editor/ (TS)
+// insertNtRodape() -> editor/ (TS)
+// updateNtRodape() -> editor/ (TS)
 // reorderNtRodape funciona em CK4 (DOM iframe direto) e CK5 (transformBodyHtml,
 // que serializa para HTML, manipula via DOMParser e re-seta a root do corpo).
 // Aceita compat: assinatura antiga era reorderNtRodape(iframeEditor).
-// reorderNtRodape() -> js/modules/editor/ (extraido para modulo)
+// reorderNtRodape() -> editor/ (TS)
 function initAddButtonTarjaSigilo(TimeOut = 9000) {
     if (TimeOut <= 0) { return; }
     if ($('.getMarkSigiloButton').length) { 
@@ -1396,7 +1462,7 @@ function addButtonTarjaSigilo() {
         $(txaEditor).each(function(index){ 
             var idEditor = $(this).attr('id').replace('cke_', '');
             if ( getIframeEditorPro(idEditor).contents().find('body').attr('contenteditable') == 'true' ) {
-                $(this).find('span.cke_toolgroup .getMarkSigiloButton').after(htmlButtonAfterLetters);
+                htmlPro($(this).find('span.cke_toolgroup .getMarkSigiloButton'), htmlButtonAfterLetters, 'after');
             }
         });
         $('.getTarjaSigiloButton').on('click',function() { if (!$(this).closest('.cke_iconPro').hasClass('cke_button_disabled')) { getTarjaSigilo(this) } });
@@ -1477,7 +1543,7 @@ function setDocCertidao() {
                 oEditor = alvoCertidao.editor;
                 oEditor.focus();
                 oEditor.fire('saveSnapshot');
-                iframe.find('body').html(modeloHtml);
+                reescreverDocumentoPro(iframe.find('body'), modeloHtml);
                 // Tarja na secao que recebeu a certidao. Sem o editor, o actionsMarkSigilo do modulo usa a
                 // primeira instancia (no SEI 4.1, o Cabecalho somente leitura) e a certidao seria salva
                 // com o trecho sigiloso a mostra.
@@ -1510,7 +1576,7 @@ function setDocCertidao() {
                 if (typeof oEditor !== 'undefined') {
                     oEditor.focus();
                     oEditor.fire('saveSnapshot');
-                    iframe.find('body').html(modeloHtml);
+                    reescreverDocumentoPro(iframe.find('body'), modeloHtml);
                     actionsMarkSigilo(undefined, 'apply');
                     enableButtonSavePro();
                     
@@ -1555,7 +1621,7 @@ function setDocAutomatico() {
             oEditor = alvoAutomatico.editor;
             oEditor.focus();
             oEditor.fire('saveSnapshot');
-            iframe.find('body').html(dadosDocAutomatico);
+            reescreverDocumentoPro(iframe.find('body'), dadosDocAutomatico);
             // Tarja na secao que recebeu o conteudo (ver setDocCertidao).
             actionsMarkSigilo(undefined, 'apply', false, false, oEditor);
 
@@ -1612,10 +1678,11 @@ function converterLinksProtocoloCK5Pro(raiz) {
 }
 function htmlLinksProtocoloEditorPro(html, ed) {
     if (!ed || !ed.model || typeof html !== 'string' || html.indexOf('lnkSei') === -1) return html;
-    var tpl = document.createElement('template');
-    tpl.innerHTML = html;
-    converterLinksProtocoloCK5Pro(tpl.content);
-    return tpl.innerHTML;
+    // Le num documento inerte (lerHtmlPro), troca os links e serializa de volta (so leitura de innerHTML).
+    var caixa = lerHtmlPro('<div>'+html+'</div>')[0];
+    if (!caixa) return html;
+    converterLinksProtocoloCK5Pro(caixa);
+    return caixa.innerHTML;
 }
 // Caminho da selecao do model (raiz + path) e volta para a mesma posicao, limitada ao que existe depois da troca.
 function caminhoSelecaoCK5Pro(ed) {
@@ -1697,7 +1764,7 @@ function replaceDadosEditor(this_) {
             corpo.find('p').not('.sigiloSEI_sigilo_mark').each(function(){
                 var htmlAtual = $(this).html();
                 var htmlNovo = substituirCampoDinamicoPro(htmlAtual, new RegExp(hashTag+underline, "i"), function(){ if (substituido) count++; return fieldSpan });
-                if (htmlNovo !== htmlAtual) $(this).html(htmlNovo);
+                if (htmlNovo !== htmlAtual) reescreverDocumentoPro($(this), htmlNovo);
             });
         console.log(arrayTags, value, hashTag+underline, fieldSpan, dadosProcesso);
     });
@@ -1722,7 +1789,7 @@ function replaceDadosEditor(this_) {
         // corpoEditor e o <body> (via adapter) ou o document do iframe (via
         // iframeEditor); find() alcanca os descendentes nos dois casos.
         var tagField = corpoEditor.find('span.hashField');
-        if (tagField.length) { tagField.after(tagField.html()).remove() }
+        if (tagField.length) { reescreverDocumentoPro(tagField, tagField.html(), 'after').remove() }
         substituirCampos(corpoEditor);
     }
     if (ed) SeiProEditorAdapter.fire(ed, 'saveSnapshot');
@@ -1730,7 +1797,7 @@ function replaceDadosEditor(this_) {
     var resultDiv = '<label class="cke_dialog_ui_labeled_label" style="font-style: italic; color: #616161;">'+
                     '  <i class="fas fa-check-circle verdeColor"></i> '+count+' '+(count==1 ? 'campo din\u00E2mico substitu\u00EDdo' : 'campos din\u00E2micos substitu\u00EDdos')+' com sucesso!<br>'+count_error+
                     '</label>';
-    $('#tabReplaceTag_result').show().html(resultDiv);
+    htmlPro($('#tabReplaceTag_result').show(), resultDiv);
 }
 function arrayDadosEditor() {
         setMomentPtBr();
@@ -1786,67 +1853,38 @@ function arrayDadosEditor() {
 // updateDynamicField() -> js/modules/editor/ (extraido para modulo)
 // getDialogDadosEditor_htmlListTag() -> js/modules/editor/ (extraido para modulo)
 // insertDadosEditor() -> js/modules/editor/ (extraido para modulo)
-// getSumarioDocumento() -> js/modules/editor/ (extraido para modulo)
-// getListStylesDocumento() -> js/modules/editor/ (extraido para modulo)
-// updateSelectDialog() -> js/modules/editor/ (extraido para modulo)
-// getDialogSumarioDocumento() -> js/modules/editor/ (extraido para modulo)
-// getDialogSumarioDocumento_() -> js/modules/editor/ (extraido para modulo)
-// insertSumarioDocumento() -> js/modules/editor/ (extraido para modulo)
+// getSumarioDocumento() -> editor/ (TS)
+// getListStylesDocumento() -> editor/ (TS)
+// updateSelectDialog() -> editor/ (TS)
+// getDialogSumarioDocumento() -> editor/ (TS)
+// getDialogSumarioDocumento_() -> editor/ (TS)
+// insertSumarioDocumento() -> editor/ (TS)
 
 // GERA LINK CURTO
-// getTinyUrl() -> js/modules/editor/ (extraido para modulo)
-function ajaxTinyUrl(url_Tiny, alias_Tiny, mode) {
-	var url = "https://tinyurl.com/api-create.php";
-	var data = ( alias_Tiny != '' ) ? { url: url_Tiny, alias: alias_Tiny } : { url: url_Tiny };	
-	$.ajax({
-		type: "GET",
-		url: url,
-		data: data,
-		success: function(dataUrl, textStatus, xhr){
-			console.log(xhr.status);
-            if (  dataUrl != '' && xhr.status == 200 ) {
-				if ( mode == 'insert' ) {
-					var htmlUrl = '<a href="'+dataUrl+'" class="ancoraSei" target="_blank">'+dataUrl+'</a>';
-                        var ed = SeiProEditorAdapter.getInstance();
-                        if (ed) {
-                            SeiProEditorAdapter.withEdit(ed, function () { SeiProEditorAdapter.insertHtml(ed, htmlUrl); });
-                        }
-				} else if ( mode == 'setinput' ) {
-					setInputTinyUrl(dataUrl);
-				}
-            }
-		},
-		complete: function(xhr, textStatus) {
-			if ( xhr.status == 400 ) {
-				alertaBoxPro('Error', 'exclamation-triangle', 'Erro: Nenhuma link gerado');
-			} else if ( xhr.status == 422 ) {
-				alertaBoxPro('Error', 'exclamation-triangle', 'Erro: O nome personalizado j\u00E1 existe. Insira outro.');
-			}
-		}
-	});
-}
+// getTinyUrl() -> editor/ (TS)
+// ajaxTinyUrl() -> editor/ (TS)
 
 // GERA QR CODE
-// getQrCode() -> js/modules/editor/ (extraido para modulo)
+// getQrCode() -> editor/ (TS)
 // Mantido por compatibilidade com initFunctions(); di\u00E1logo jQuery UI
 // constru\u00EDdo on-demand em openDialogQrCode().
-// getDialogQrCode() -> js/modules/editor/ (extraido para modulo)
+// getDialogQrCode() -> editor/ (TS)
 
 /**
  * Abre o di\u00E1logo de gera\u00E7\u00E3o de QR Code (jQuery UI). Reaproveita todo o
  * painel de op\u00E7\u00F5es avan\u00E7adas (#qrCodeLab) e as fun\u00E7\u00F5es auxiliares
  * updateQrCode()/toggleOptionsQR()/resetOptionsQR().
  */
-// openDialogQrCode() -> js/modules/editor/ (extraido para modulo)
+// openDialogQrCode() -> editor/ (TS)
 
-// buildHtmlQrCodeLab() -> js/modules/editor/ (extraido para modulo)
-// resetOptionsQR() -> js/modules/editor/ (extraido para modulo)
-// toggleOptionsQR() -> js/modules/editor/ (extraido para modulo)
-// tipQrCodeUrl() -> js/modules/editor/ (extraido para modulo)
-// setInputTinyUrl() -> js/modules/editor/ (extraido para modulo)
-// convertTinyURL() -> js/modules/editor/ (extraido para modulo)
-// updateQrCode() -> js/modules/editor/ (extraido para modulo)
-// setQrCode() -> js/modules/editor/ (extraido para modulo)
+// buildHtmlQrCodeLab() -> editor/ (TS)
+// resetOptionsQR() -> editor/ (TS)
+// toggleOptionsQR() -> editor/ (TS)
+// tipQrCodeUrl() -> editor/ (TS)
+// setInputTinyUrl() -> editor/ (TS)
+// convertTinyURL() -> editor/ (TS)
+// updateQrCode() -> editor/ (TS)
+// setQrCode() -> editor/ (TS)
 // Chamado no boot e a cada focus (setCKEDITOR_SEIPRO): initResizeImg e idempotente por instancia.
 // O iframe sai do container da instancia (getIframeEditorPro): no SEI 4.1 com secoes o title e o nome da secao.
 // Com a barra compartilhada do 4.1 o txaEditor casa dois elementos por instancia (barra e container).
@@ -1913,27 +1951,27 @@ function insertProtocoloOnBox(idEditor) {
     }, 100);
 }
 
-// openLinkPro() -> js/modules/editor/ (extraido para modulo)
-// removeLinkPro() -> js/modules/editor/ (extraido para modulo)
-// copyLinkPro() -> js/modules/editor/ (extraido para modulo)
-// editLinkPro() -> js/modules/editor/ (extraido para modulo)
+// openLinkPro() -> editor/ (TS)
+// removeLinkPro() -> editor/ (TS)
+// copyLinkPro() -> editor/ (TS)
+// editLinkPro() -> editor/ (TS)
 // Mantido por compatibilidade com initFunctions(); di\u00E1logo agora eh jQuery UI
 // constru\u00EDdo on-demand em openDialogLinkPro().
-// getDialogLinkPro() -> js/modules/editor/ (extraido para modulo)
+// getDialogLinkPro() -> editor/ (TS)
 
 /**
  * Abre o di\u00E1logo de edi\u00E7\u00E3o de link (jQuery UI). Substitui o CKEDITOR.dialog
  * 'editLinkPro'. Preenche os campos a partir do link em foco (a[data-reflinkpro]).
  */
-// openDialogLinkPro() -> js/modules/editor/ (extraido para modulo)
+// openDialogLinkPro() -> editor/ (TS)
 // openDialogBatchImgQuality() -> js/modules/editor/ (extraido para modulo)
 // Mantido por compat; dialogo em openDialogBatchImgQuality().
 // getDialogBatchImgQuality() -> js/modules/editor/ (extraido para modulo)
 // initDialogUploadImgBase64() -> js/modules/editor/ (extraido para modulo)
 // openDialogUploadImgBase64() -> js/modules/editor/ (extraido para modulo)
 // getDialogUploadImgBase64() -> js/modules/editor/ (extraido para modulo)
-// hideLinkTips() -> js/modules/editor/ (extraido para modulo)
-// showLinkTips() -> js/modules/editor/ (extraido para modulo)
+// hideLinkTips() -> editor/ (TS)
+// showLinkTips() -> editor/ (TS)
 // openImageEditorPro() -> js/modules/editor/ (extraido para modulo)
 // initDialogImageEditorPro() -> js/modules/editor/ (extraido para modulo)
 // getDialogImageEditorPro() -> js/modules/editor/ (extraido para modulo)
@@ -1949,28 +1987,7 @@ function insertProtocoloOnBox(idEditor) {
 // getGoogleDocs() -> js/modules/editor/ (extraido para modulo)
 // getGoogleSheets() -> js/modules/editor/ (extraido para modulo)
 // handleFileImport() -> js/modules/editor/ (extraido para modulo)
-async function converterDocxParaHtml(inputFile) {
-    try {
-      const file = inputFile[0];
-      if (!file) throw new Error("Nenhum arquivo .docx selecionado.");
-  
-      const arrayBuffer = await file.arrayBuffer();
-      const result = await mammoth.convertToHtml({ arrayBuffer });
-  
-        var r = (!$('#replaceText').is(':checked')) 
-            ? true
-            : confirm("Deseja substituir o conte\u00FAdo atual pelo arquivo importado?");
-        if (r == true) { 
-            loadFileImportEditor(result.value);
-        }
-  
-      if (result.messages.length > 0) {
-        console.warn("Mensagens da convers\u00E3o:", result.messages);
-      }
-    } catch (erro) {
-      console.error("Erro ao converter .docx:", erro);
-    }
-}
+// converterDocxParaHtml() -> editor/ (TS)
 // loadFileImportHTML() -> js/modules/editor/ (extraido para modulo)
 // loadFileImportEditor() -> js/modules/editor/ (extraido para modulo)
 // wordToSEI() -> js/modules/editor/ (extraido para modulo)
@@ -2135,9 +2152,9 @@ function loadPasteImgToBase64() {
 		}
 	});
 }
-// updatePreviewLatex() -> js/modules/editor/ (extraido para modulo)
-// openDialogLatex() -> js/modules/editor/ (extraido para modulo)
-// getDialogLatex() -> js/modules/editor/ (extraido para modulo)
+// updatePreviewLatex() -> editor/ (TS)
+// openDialogLatex() -> editor/ (TS)
+// getDialogLatex() -> editor/ (TS)
 // tableSorterPro() -> js/modules/editor/ (extraido para modulo)
 // initContextMenuPro() -> js/modules/editor/ (extraido para modulo)
 // INSERE FUNCAO ARRASTA E SOLTA PARA IMAGENS
@@ -2201,23 +2218,23 @@ function initDropImages() {
 }
 function qualityImages( src, dst, quality, type) {
     var tmp = new Image(),
-        canvas, context, cW, cH;
+        original = src.src;
 
         type = type || 'image/jpeg';
         quality = quality || qualidadeImagens*0.01;
 
-        cW = src.naturalWidth;
-        cH = src.naturalHeight;
-
-        tmp.src = src.src;
+        // Uma unica codificacao (#95). Antes a resolucao caia pela metade em passadas repetidas ate o tamanho
+        // exibido, recodificando a cada passada: um mapa 2400x1600 exibido a 660px virava 660x440 e ficava ilegivel.
+        // Agora guarda ate o dobro da largura exibida (nitidez ao ampliar e ao imprimir), sem passar da original.
         tmp.onload = function() {
-            canvas = document.createElement( 'canvas' );
-
-            cW /= 2;
-            cH /= 2;
-
-            if ( cW < src.width ) cW = src.width;
-            if ( cH < src.height ) cH = src.height;
+            var nW = tmp.naturalWidth, nH = tmp.naturalHeight;
+            if ( !nW || !nH ) return;
+            var exibida = src.width || nW,
+                escala = Math.min( 1, ( exibida * 2 ) / nW ),
+                cW = Math.max( 1, Math.round( nW * escala ) ),
+                cH = Math.max( 1, Math.round( nH * escala ) ),
+                canvas = document.createElement( 'canvas' ),
+                context, saida;
 
             canvas.width = cW;
             canvas.height = cH;
@@ -2228,15 +2245,15 @@ function qualityImages( src, dst, quality, type) {
                 context.fillRect( 0, 0, cW, cH );
             }
             context.drawImage( tmp, 0, 0, cW, cH );
+            saida = canvas.toDataURL( type, quality );
 
-            dst.src = canvas.toDataURL( type, quality );
-
-            if ( cW <= src.width || cH <= src.height )
-                return;
-
-            tmp.src = dst.src;
-            setTimeout(() => { removeDataCkeSavedImg() }, 500);
-        }
+            // Saida maior que a original (imagem ja leve ou ja comprimida): fica a original, recomprimir so degradaria.
+            if ( saida.length >= original.length ) return;
+            dst.src = saida;
+            // Imagem vinda do documento salvo: o CK4 grava o data-cke-saved-src, nao o src.
+            if ( dst.getAttribute && dst.getAttribute( 'data-cke-saved-src' ) ) dst.setAttribute( 'data-cke-saved-src', saida );
+        };
+        tmp.src = original;
 }
 // INSERE LINK DE DOCUMENTO PUBLICO
 // getCheckerProcessoPublicoPro() -> js/modules/editor/ (extraido para modulo)
@@ -2362,40 +2379,10 @@ function keyActionEditor(evt, self) {
     }
     return false;
 }
-function restoreIframeDisplayLink() {
-    if (typeof oEditor !== 'undefined' && typeof oEditor.name !== 'undefined') {
-        var elemBody = getIframeEditorPro(oEditor.name).contents().find('body');
-        var ckeContent = getIframeEditorPro(oEditor.name).closest('.cke_contents');
-        if (ckeContent.hasClass('resizeDisplayLink')) {
-            elemBody.css({'margin-bottom': '0'});
-            ckeContent.removeClass('resizeDisplayLink');
-        }
-    }
-}
 // INSERE REFERENCIA INTERNA
-// getRefInterna() -> js/modules/editor/ (extraido para modulo)
-// updateRefsInternas() -> js/modules/editor/ (extraido para modulo)
-// getNiveisParagrafos() -> js/modules/editor/ (extraido para modulo)
-function clickScroolToRef() {
-    $('iframe.cke_wysiwyg_frame').each(function(index){
-        var iframe_ = $(this).contents();
-        if ( iframe_.find('body').attr('contenteditable') == 'true' ) {
-            iframe_.find('.anchorRefInternaPro').unbind().on('click', function(){
-                var _this = $(this);
-                var ref = _this.attr('href');
-                    ref = (typeof ref !== 'undefined') ? ref.replace('#','') : false;
-                if (ref) {
-                    var container = $('#divEditores');
-                    var element = iframe_.find('a[name="'+ref+'"]').closest('p');
-                    var position = element.offset().top + 270;
-                    container.animate({
-                        scrollTop: position
-                    });
-                }
-            });
-        }
-    });
-}
+// getRefInterna() -> editor/ (TS)
+// updateRefsInternas() -> editor/ (TS)
+// getNiveisParagrafos() -> editor/ (TS)
 
 // getCharOnCursor() -> js/modules/editor/ (extraido para modulo)
 // setStyleReview() -> js/modules/editor/ (extraido para modulo)
@@ -2424,8 +2411,8 @@ function clickScroolToRef() {
 // getBoxCtrDitado() -> js/modules/editor/ (extraido para modulo)
 // initDitadoPro() -> js/modules/editor/ (extraido para modulo)
 // getDialogDitado() -> js/modules/editor/ (extraido para modulo)
-// getBoxStyleEditor() -> js/modules/editor/ (extraido para modulo)
-// updateStyleEditor() -> js/modules/editor/ (extraido para modulo)
+// getBoxStyleEditor() -> editor/ (TS)
+// updateStyleEditor() -> editor/ (TS)
 function initFunctions() {
     // Cada initializer eh envolvido para que uma falha (ex: CKEDITOR.dialog.add
     // em CK5) nao interrompa as demais. Util durante a migracao para CK5, onde
@@ -2444,11 +2431,7 @@ function initFunctions() {
         }
     };
     tryRun(initContextMenuPro, 'initContextMenuPro');
-    tryRun(getDialogLegisSEI, 'getDialogLegisSEI');
-    tryRun(getDialogNotaRodape, 'getDialogNotaRodape');
-    tryRun(getDialogSyleTable, 'getDialogSyleTable');
-    tryRun(getDialogQrCode, 'getDialogQrCode');
-    tryRun(getDialogLinkPro, 'getDialogLinkPro');
+    tryRun(function () { chamarRecursoTsPro('initFolhaEditorPro'); }, 'initFolhaEditorPro');
     tryRun(getDialogPageImageBackground, 'getDialogPageImageBackground');
     tryRun(initDialogUploadImgBase64, 'initDialogUploadImgBase64');
     tryRun(getDialogSigilo, 'getDialogSigilo');
@@ -2466,11 +2449,7 @@ function initFunctions() {
     tryRun(checkAutoSave, 'checkAutoSave');
     tryRun(initDropImages, 'initDropImages');
     tryRun(getStylesOnEditor, 'getStylesOnEditor');
-    tryRun(initStylesFrequentesPro, 'initStylesFrequentesPro');
-    tryRun(function () { if (checkConfigValue('minibarraeditor')) initMiniToolbarPro(); }, 'initMiniToolbarPro');
-    tryRun(initMinutaWatermarkMonitorPro, 'initMinutaWatermarkMonitorPro');
     tryRun(repairSaveButtonBug, 'repairSaveButtonBug');
-    tryRun(clickScroolToRef, 'clickScroolToRef');
     tryRun(checkLoadJqueryUI, 'checkLoadJqueryUI');
 
     // RETORNA DADOS DO PROCESSO

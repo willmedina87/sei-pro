@@ -6,7 +6,7 @@
 
 import { Pseudonimos } from "@nucleo/privacidade/anonimizar";
 import { s, validar } from "../src/motor/esquema";
-import { Motor, resolverReferencias } from "../src/motor/motor";
+import { cortarSemPartir, finalSemPartir, Motor, resolverReferencias } from "../src/motor/motor";
 import { promptSistema } from "../src/motor/prompt";
 import { Acumulador } from "../src/motor/provedor";
 import { definirTool, RegistroTools } from "../src/motor/tools";
@@ -131,6 +131,61 @@ export async function verificarMotor(): Promise<void> {
     await m.enviar("grave");
     const previa = recebidas[0] as Array<{ mudancas: Array<{ depois: string }> }> | undefined;
     checar("a ferramenta recebe a previa que o usuario viu no cartao", previa?.[0]?.mudancas[0]?.depois === "pasta/a.pdf", recebidas);
+  }
+
+  secao("motor: corte de resultado nunca parte um emoji (par substituto UTF-16)");
+  {
+    /** Quantas metades de par substituto soltas o texto tem. */
+    const soltas = (t: string): number => {
+      let n = 0;
+      for (let i = 0; i < t.length; i += 1) {
+        const c = t.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdbff) {
+          const d = t.charCodeAt(i + 1);
+          if (d >= 0xdc00 && d <= 0xdfff) i += 1;
+          else n += 1;
+        } else if (c >= 0xdc00 && c <= 0xdfff) n += 1;
+      }
+      return n;
+    };
+    const emoji = String.fromCodePoint(0x1f600);
+    const texto = `ab${emoji}c${emoji}${emoji}d`;
+    let ok = true;
+    for (let n = 0; n <= texto.length + 1; n += 1) {
+      const ini = cortarSemPartir(texto, n);
+      const fim = finalSemPartir(texto, n);
+      if (soltas(ini) || soltas(fim) || ini.length > n || fim.length > n || !texto.startsWith(ini) || !texto.endsWith(fim)) ok = false;
+    }
+    checar("cortarSemPartir/finalSemPartir: nenhuma metade solta em nenhum ponto de corte", ok);
+    checar("corte entre as metades cai antes do emoji", cortarSemPartir(texto, 3) === "ab" && finalSemPartir(texto, 2) === "d");
+    checar("texto curto passa inteiro", cortarSemPartir("abc", 10) === "abc" && finalSemPartir("abc", 10) === "abc");
+
+    // Pelo motor: resultado de ferramenta maior que o limite, com o corte caindo no meio de um emoji.
+    const limite = 50;
+    const longo = `${"x".repeat(limite - 1)}${emoji}${"y".repeat(200)}`;
+    const ler = definirTool({
+      nome: "teste_ler",
+      descricao: "Le algo, para o teste.",
+      parametros: s.objeto({}),
+      efeito: "leitura",
+      rotulo: () => "Ler",
+      executar: async () => longo,
+    });
+    const vistos: Mensagem[][] = [];
+    const m = new Motor({
+      provedor: provedor([() => ({ texto: "", chamadas: [chamada("teste_ler", {})], fim: "tool_calls" })], vistos),
+      tools: new RegistroTools([ler]),
+      ui: ui(),
+      privacidade: new Pseudonimos(),
+      sei: seiFalso([]),
+      sistema: () => "sistema",
+      limiteResultado: limite,
+    });
+    await m.enviar("leia");
+    const resultado = vistos.flat().find((x) => x.role === "tool");
+    const conteudo = typeof resultado?.content === "string" ? resultado.content : "";
+    checar("resultado cortado pelo motor", conteudo.includes("resultado cortado"), conteudo.slice(0, 120));
+    checar("o resultado cortado nao tem metade solta (nao vira \\ud83d no JSON)", soltas(conteudo) === 0 && !JSON.stringify(vistos).includes("\\ud83d"), conteudo.slice(0, 80));
   }
 
   secao("motor: escrita vira plano; recusa volta ao modelo");
@@ -259,11 +314,13 @@ export async function verificarMotor(): Promise<void> {
     const gigante = "y".repeat(300_000);
     // 1ª rodada: resposta enorme. 2ª: o começo deve chegar resumido.
     const rodadas: Rodada[] = [
-      () => ({ texto: gigante, chamadas: [], fim: "stop" }),
-      () => ({ texto: "resumo: o usuario pediu X e foi feito Y", chamadas: [], fim: "stop" }),
-      () => ({ texto: "pronto", chamadas: [], fim: "stop" }),
+      () => ({ texto: gigante, chamadas: [], fim: "stop", uso: { entrada: 100, saida: 10, custo: 0.01 } }),
+      () => ({ texto: "resumo: o usuario pediu X e foi feito Y", chamadas: [], fim: "stop", uso: { entrada: 200, saida: 20, custo: 0.02 } }),
+      () => ({ texto: "pronto", chamadas: [], fim: "stop", uso: { entrada: 300, saida: 30, custo: 0.03 } }),
     ];
     const interface_ = ui();
+    let ultimoUso = { entrada: 0, saida: 0, custo: 0 };
+    interface_.uso = (total) => void (ultimoUso = total);
     const m = new Motor({
       provedor: provedor(rodadas, vistos),
       tools: new RegistroTools([]),
@@ -280,6 +337,8 @@ export async function verificarMotor(): Promise<void> {
     checar("o comeco virou resumo", textoDoHistorico.includes("Resumo da conversa"), textoDoHistorico.slice(0, 200));
     checar("o usuario e avisado do resumo", interface_.avisos.some((a) => /resumi o come\u00E7o/i.test(a)), interface_.avisos);
     checar("o pedido novo continua ali", textoDoHistorico.includes("segundo pedido"));
+    // A chamada que resume também é paga: antes ficava fora do gasto da conversa.
+    checar("o resumo entra no gasto da conversa", Math.abs(ultimoUso.custo - 0.06) < 1e-9 && ultimoUso.entrada === 600, ultimoUso);
   }
 
   secao("delegar: agente auxiliar");
@@ -368,6 +427,29 @@ export async function verificarMotor(): Promise<void> {
     await m.enviar("use o conector");
     checar("cada conector pergunta de novo (nao memoiza)", tipos.filter((x) => x === "conector").length === 2, tipos);
     checar("restrito continua perguntando uma vez por conversa", tipos.filter((x) => x === "restrito").length === 1, tipos);
+  }
+  {
+    // Teste de campo (18/11): documento_ler e ver_imagem do mesmo restrito na mesma rodada abriam dois cartões.
+    const tipos: string[] = [];
+    const leRestrito = definirTool({
+      nome: "le_restrito",
+      descricao: "le um documento restrito",
+      parametros: s.objeto({}),
+      efeito: "leitura",
+      rotulo: () => "Ler",
+      executar: async (_a, ctx) => String(await ctx.consentirRestrito("documento restrito")),
+    });
+    const painel = { ...ui(), consentir: async (tipo: "restrito" | "conector") => (tipos.push(tipo), await new Promise((r) => setTimeout(r, 5)), true) };
+    const m = new Motor({
+      provedor: provedor([() => ({ texto: "", chamadas: [chamada("le_restrito", {}), chamada("le_restrito", {})], fim: "tool_calls" })], []),
+      tools: new RegistroTools([leRestrito]),
+      ui: painel,
+      privacidade: new Pseudonimos(),
+      sei: seiFalso([]),
+      sistema: () => "sistema",
+    });
+    await m.enviar("leia os dois");
+    checar("duas leituras de restrito na mesma rodada: um cartao so", tipos.filter((x) => x === "restrito").length === 1, tipos);
   }
 
   secao("motor: prompt com conectores");

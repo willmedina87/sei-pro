@@ -204,7 +204,7 @@ function processoAberto(): ProcessoAberto | null {
 
 function lerContexto() {
   const numero = document
-    .querySelector("#divArvoreInformacao, .infraArvoreNoSelecionado, #divInfraBarraLocalizacao")
+    .querySelector("#divArvoreInformacao, .infraArvoreNoSelecionado")
     ?.textContent?.trim();
   return {
     protocolo: numero || undefined,

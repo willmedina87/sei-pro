@@ -3,7 +3,7 @@ import { contextoDoManifesto, montarComplementos, montarGeral, montarLinha } fro
 import { SECOES_GERAL, todasAsOpcoes } from "../src/schema";
 import { checar, instalarDom, secao } from "./util";
 
-const CTX = { lab: true, foraAntaq: true, homepage: "https://seipro.app" };
+const CTX = { lab: true, foraAntaq: true, idle: true, homepage: "https://seipro.app" };
 const opcao = (nome: string) => todasAsOpcoes().find((o) => o.nome === nome) as ReturnType<typeof todasAsOpcoes>[number];
 
 export function verificarRender(): void {
@@ -46,8 +46,8 @@ export function verificarRender(): void {
   checar("icone sem classe de cor", ico.className.includes("fa-") && !/Color/.test(ico.className));
   checar(
     "linha so do Lab fica hidden fora do Lab",
-    montarLinha(opcao("sincronizarprocessos"), { ...CTX, lab: false }).hasAttribute("hidden") &&
-      !montarLinha(opcao("sincronizarprocessos"), CTX).hasAttribute("hidden"),
+    montarLinha(opcao("gradecontrole"), { ...CTX, lab: false }).hasAttribute("hidden") &&
+      !montarLinha(opcao("gradecontrole"), CTX).hasAttribute("hidden"),
   );
   checar("ferramentasia hidden no ANTAQ", montarLinha(opcao("ferramentasia"), { ...CTX, foraAntaq: false }).hasAttribute("hidden"));
   checar("salvamentoautomatico sempre hidden", montarLinha(opcao("salvamentoautomatico"), CTX).hasAttribute("hidden"));
@@ -74,7 +74,7 @@ export function verificarRender(): void {
   checar("3 secoes na ordem", secoes.map((s) => s.getAttribute("data-secao")).join() === "controle,editor,arvore");
   checar("so a primeira abre", secoes.map((s) => s.hasAttribute("open")).join() === "true,false,false");
   checar("titulo na summary", (secoes[0].querySelector("summary .secao-titulo") as Element).textContent === SECOES_GERAL[0].titulo);
-  checar("69 linhas em Geral", geral.querySelectorAll(".opcao").length === 69);
+  checar("85 linhas em Geral", geral.querySelectorAll(".opcao").length === 85);
   checar(
     "ajuda vira title do rotulo",
     ((geral.querySelector('[data-opcao="gerenciardemandas"] label.rotulo') as Element | null)?.getAttribute("title") ?? "").includes(
@@ -82,8 +82,8 @@ export function verificarRender(): void {
     ),
   );
   checar(
-    "5 em Complementos",
-    montarComplementos(CTX).querySelectorAll(".opcao").length === 5 && montarComplementos(CTX).getAttribute("data-aba") === "complementos",
+    "4 em Complementos",
+    montarComplementos(CTX).querySelectorAll(".opcao").length === 4 && montarComplementos(CTX).getAttribute("data-aba") === "complementos",
   );
   checar(
     "sub-opcao leva data-depende",

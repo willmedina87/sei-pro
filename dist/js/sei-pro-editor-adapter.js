@@ -196,8 +196,13 @@
             });
             menu.appendChild(row);
         });
+        // Sem isto o mousedown no menu tira a selecao do editor, de que algumas acoes dependem.
+        menu.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
         document.body.appendChild(menu);
-        var close = function () {
+        var close = function (ev) {
+            // No proprio menu o click ainda vai chegar: removido no mousedown, o navegador nao dispara o
+            // click no item e a acao nunca rodava (igual ao desenharMenu de editor/src/adaptador/menu.ts).
+            if (ev && ev.target && menu.contains(ev.target)) return;
             if (menu.parentNode) menu.parentNode.removeChild(menu);
             document.removeEventListener('mousedown', close);
         };
@@ -223,6 +228,8 @@
      * cobre linhas inseridas no dialogo depois de aberto).
      */
     function openDialog(def) {
+        // Bundle TS (js/editor/pagina.js): moldura e kit de formulario novos, mesmo contrato ($box nos ganchos).
+        if (window.SeiProUi && typeof window.SeiProUi.abrirHtml === 'function') return window.SeiProUi.abrirHtml(def || {});
         if (!window.$ || !$.fn || !$.fn.dialog) {
             if (typeof console !== 'undefined') console.warn('[SEIPro/Adapter] jQuery UI dialog ausente');
             return null;
@@ -231,7 +238,7 @@
         var id = def.id || ('seiProDialog_' + (markerSeq++));
         var $existing = $('#' + id);
         if ($existing.length) { try { $existing.dialog('destroy'); } catch (e) {} $existing.remove(); }
-        var $box = $('<div></div>').attr('id', id).html(def.html || '');
+        var $box = htmlPro($('<div></div>').attr('id', id), def.html || '');
         $('body').append($box);
 
         // Religa as acoes declaradas em data-spro-click / data-spro-change (ver
@@ -295,45 +302,10 @@
     // de initFunctions/cliques do monolito.
     // ----------------------------------------------------------------
     var MODULES = [
-        // Infra: libera classes/estilos/atributos no CK5. Primeiro da lista
-        // porque as demais features dependem do GHS liberado.
-        'ghs-unlock.js',
-        'checkbox.js',
-        'page-break.js',
-        'session-break.js',
-        'cap-letter.js',
-        'qr-code.js',
-        'nota-rodape.js',
-        'tiny-url.js',
-        'ref-interna.js',
-        'citacao.js',
-        'sumario.js',
-        'sigilo.js',
-        'dados-processo.js',
-        'escrita-interativa.js',
-        'latex.js',
-        'legis.js',
-        'table-styles.js',
-        'quick-table.js',
-        'align.js',
-        'font-size.js',
-        'copy-style.js',
-        'link-pro.js',
-        'link-sei-lote.js',
-        'importar-doc.js',
-        'minuta-watermark.js',
-        'processo-publico.js',
-        'image-base64.js',
-        'image-quality.js',
-        'image-background.js',
-        'image-editor.js',
-        'context-menu.js',
-        'auto-cleanup.js',
-        'style-editor.js',
-        'styles-frequentes.js',
-        'mini-toolbar.js',
-        'review.js',
-        'ditado.js'
+        // O GHS (window.SeiProGhs) e os recursos ja portados para TS vem do bundle
+        // js/editor/pagina.js (pacote editor/), que roda ANTES deste adapter.
+        // Gerado por tabela-colunas/ (TypeScript): tabela com colunas em %, so no CK5.
+        'tabela-colunas.js'
     ];
 
     /**
@@ -371,7 +343,10 @@
         if (!base || !jq || typeof jq.getScript !== 'function') return false;
         if (loadModules._done) return true;
         loadModules._done = true;
+        // Recursos que o pacote TS (js/editor/pagina.js) assumiu: init_editor.js grava os ids no <html>.
+        var cedidos = (document.documentElement.getAttribute('data-seipro-editor-ts') || '').split(',');
         MODULES.forEach(function (name) {
+            if (cedidos.indexOf(name.replace(/\.js$/, '')) !== -1) return;
             try { jq.getScript(base + 'js/modules/editor/' + name); } catch (e) {}
         });
         return true;
@@ -485,11 +460,11 @@
                 if (editorId) {
                     var ifr = $('iframe[title*="' + editorId + '"]').contents();
                     if (ifr.length) {
-                        ifr.find(referenceEl).before(html);
+                        reescreverDocumentoPro(ifr.find(referenceEl), html, 'before');
                         return;
                     }
                 }
-                $(referenceEl).before(html);
+                reescreverDocumentoPro($(referenceEl), html, 'before');
             }
         },
 
@@ -533,14 +508,14 @@
 
         /** Busca elementos dentro do corpo do documento. Retorna jQuery. */
         findInBody: function (editor, selector) {
-            var body = this.getBodyContainer(editor);
-            return body ? $(body).find(selector) : $();
+            var corpo = this.getBodyContainer(editor);
+            return corpo ? $(corpo).find(selector) : $();
         },
 
         /** Adiciona HTML ao final do corpo do documento. */
         appendToBody: function (editor, html) {
-            var body = this.getBodyContainer(editor);
-            if (body) $(body).append(html);
+            var corpo = this.getBodyContainer(editor);
+            if (corpo) reescreverDocumentoPro($(corpo), html, 'append');
         },
 
         /**
@@ -549,11 +524,11 @@
          */
         transformBodyHtml: function (editor, transformFn) {
             if (!editor || typeof transformFn !== 'function') return;
-            var body = this.getBodyContainer(editor);
-            if (!body) return;
-            var html = $(body).html();
+            var corpo = this.getBodyContainer(editor);
+            if (!corpo) return;
+            var html = $(corpo).html();
             var newHtml = transformFn(html);
-            if (typeof newHtml === 'string' && newHtml !== html) $(body).html(newHtml);
+            if (typeof newHtml === 'string' && newHtml !== html) reescreverDocumentoPro($(corpo), newHtml);
         },
 
         // --- Primitivas adicionais (migracao CK5) ---
@@ -802,8 +777,8 @@
 
         /** Busca elementos dentro do corpo do documento. Retorna jQuery. */
         findInBody: function (editor, selector) {
-            var body = this.getBodyContainer(editor);
-            return (body && window.$) ? $(body).find(selector) : (window.$ ? $() : null);
+            var corpo = this.getBodyContainer(editor);
+            return (corpo && window.$) ? $(corpo).find(selector) : (window.$ ? $() : null);
         },
 
         /**
@@ -877,9 +852,35 @@
             var html = editor.data.get({ rootName: targetRootName, seiProInterno: true });
             var newHtml = transformFn(html);
             if (typeof newHtml === 'string' && newHtml !== html) {
+                // data.set devolve a selecao para a primeira secao (Cabecalho);
+                // guarda e restaura onde o usuario estava.
+                var saved = null;
+                try {
+                    var rg = editor.model.document.selection.getFirstRange();
+                    if (rg) saved = {
+                        root: rg.start.root.rootName, ps: rg.start.path.slice(), pe: rg.end.path.slice(),
+                        rootEnd: rg.end.root.rootName, backward: editor.model.document.selection.isBackward
+                    };
+                } catch (e) { saved = null; }
                 var payload = {};
                 payload[targetRootName] = newHtml;
                 editor.data.set(payload);
+                if (saved && saved.root === saved.rootEnd) {
+                    try {
+                        var rootSel = editor.model.document.getRoot(saved.root);
+                        editor.model.change(function (writer) {
+                            var a, b;
+                            try {
+                                a = editor.model.createPositionFromPath(rootSel, saved.ps);
+                                b = editor.model.createPositionFromPath(rootSel, saved.pe);
+                            } catch (e2) {
+                                // caminho invalido apos a transformacao: cai no fim da secao
+                                a = b = writer.createPositionAt(rootSel, 'end');
+                            }
+                            writer.setSelection(writer.createRange(a, b), { backward: !!saved.backward });
+                        });
+                    } catch (e3) { /* selecao perdida: sem efeito colateral */ }
+                }
             }
         },
 
@@ -891,10 +892,7 @@
                 bold: 'bold', italic: 'italic', underline: 'underline',
                 strike: 'strikethrough', strikethrough: 'strikethrough',
                 subscript: 'subscript', superscript: 'superscript',
-                removeFormat: 'removeFormat',
-                numberedlist: 'numberedList', bulletedlist: 'bulletedList',
-                indent: 'indent', outdent: 'outdent',
-                fontColor: 'fontColor', fontBackgroundColor: 'fontBackgroundColor'
+                removeFormat: 'removeFormat'
             };
             var cmd = map[command] || command;
             try { editor.execute(cmd, value !== undefined ? { value: value } : undefined); } catch (e) {}

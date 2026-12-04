@@ -2,6 +2,7 @@
  * A grade: estado, barra de ferramentas, tabela/quadro, lote e atalhos, num Shadow DOM. Só lê o modelo e emite
  * intenções; quem fala com o SEI são as dependências recebidas (`DepsApp`), que os testes substituem.
  */
+import { gerarCsv } from '../../../sei-comum/src/csv';
 import { normalizarTexto } from '../../../sei-comum/src/texto';
 import { type Combo, criarCombo } from '../../../sei-comum/src/ui/combobox';
 import { h, icone as iconeComum, type NomeIcone } from '../../../sei-comum/src/ui/dom';
@@ -15,14 +16,23 @@ import { lerTabelas } from '../leitura/tabela';
 import { acrescentar, interpretar, filtrarPorBusca, remover } from '../modelo/busca';
 import type { Ctx } from '../modelo/contexto';
 import { facetasDe } from '../modelo/facetas';
-import { gerarCsvLegado, lerCacheRecebimentoPro, linhasCsvLegado, nomeArquivoLegado } from '../modelo/exportar';
+import { gerarCsvLegado, lerCacheRecebimentoPro, linhasCsv, linhasCsvLegado, nomeArquivo, nomeArquivoLegado } from '../modelo/exportar';
 import { agrupar, ROTULO_AGRUPAR } from '../modelo/grupos';
 import { abrirVisita, comIdade, type EstadoIdade, registrarVistos } from '../modelo/idade';
 import { achatar, type LinhaLista } from '../modelo/linhas';
 import { alternarOrdem, ordenar } from '../modelo/ordem';
 import { alternarFeito, escreverNota, lerNota } from '../modelo/checklist';
 import { aplicarAnotacao } from '../modelo/edicoes';
-import { aplicarMovimento, type ExtrasQuadro, planejarMovimento, reordenarCartoes, reordenarColunas } from '../modelo/quadro';
+import {
+  aplicarMovimento,
+  chaveOrdemCartoes,
+  comOrdemDaColuna,
+  type ExtrasQuadro,
+  idsNaColuna,
+  moverNaOrdemGravada,
+  planejarMovimento,
+  reordenarColunas,
+} from '../modelo/quadro';
 import { type AgruparPor, type CampoOrdem, COLUNAS, type Coluna, type LeituraTabela, type Processo, ROTULO_COLUNA, type Visao } from '../modelo/tipos';
 import { excluirVisao, mudouDe, salvarVisao, visaoPadrao } from '../modelo/visoes';
 import type { Grupo, SelecaoDaPagina } from '../modelo/tipos';
@@ -199,6 +209,8 @@ export function criarApp(d: DepsApp) {
   const btnColunas = btn('colunas', 'Colunas', () => abrirPainel('colunas'));
   const btnVisoes = btn('disquete', 'Visões', () => abrirPainel('visoes'));
   const btnCsv = btn('lista', 'Exportar CSV', () => exportar());
+  const btnCsvCompleto = btn('lista', 'CSV completo', () => exportarCompleto());
+  btnCsvCompleto.title = 'CSV completo (ListaProcessos_SEIPro, 21 colunas)';
   const btnAjuda = h('button', { type: 'button', class: 'spro-bt spro-bt-icone', title: 'Atalhos de teclado (?)', 'aria-label': 'Atalhos de teclado', onclick: () => { ajuda.hidden = !ajuda.hidden; } }, '?');
   const btnDensidade = btn('densidade', 'Densidade', () => alterar({ densidade: visao.densidade === 'compacta' ? 'confortavel' : 'compacta' }));
   const opcoesQuadro = h('div', { class: 'spro-quadro-cfg', hidden: true });
@@ -208,7 +220,7 @@ export function criarApp(d: DepsApp) {
       segmentado,
       h('div', { class: 'spro-busca-caixa' }, busca),
       comboAgrupar.el, comboOrdem.el,
-      btnColunas, btnDensidade, btnVisoes, btnCsv, btnAjuda),
+      btnColunas, btnDensidade, btnVisoes, btnCsv, btnCsvCompleto, btnAjuda),
     chips,
     h('div', { class: 'spro-faixa' }, rapidos, fResp.el, fTipo.el, fMarc.el),
     opcoesQuadro, ajuda, painel, status, ...(andamentos ? [andamentos.faixa] : []), lote, conteudo, avisos);
@@ -360,7 +372,7 @@ export function criarApp(d: DepsApp) {
     aoAbrirPrazo: (id) => d.abrirPrazo(id),
     aoEditar: (id, que) => { const p = todos.find((x) => x.id === id); if (!p) return; if (que === 'responsavel') editarResponsavel(edicao, p); else if (que === 'anotacao') editarAnotacao(edicao, p); else editarMarcadores(edicao, p); },
   });
-  const tabela = criarTabela(propsDaTabela([]));
+  const tabela = criarTabela(propsDaTabela([]), { area: d.armazem.areaLocal });
 
   async function salvarEspec(id: string) {
     const original = todos.find((p) => p.id === id);
@@ -408,6 +420,21 @@ export function criarApp(d: DepsApp) {
     alterar({ quadro: prox.length ? { ...resto, colunasRecolhidas: prox } : resto });
   }
 
+  /**
+   * Arraste dentro da coluna: o movimento é aplicado sobre a ordem já gravada (não só sobre o que está na tela; ver
+   * moverNaOrdemGravada). Limpeza: só com TODAS as páginas do Controle carregadas (`completo`) a coluna inteira é
+   * conhecida, e aí os IDs que saíram dela são descartados; sem isso, vale o teto por coluna (comOrdemDaColuna).
+   */
+  function reordenarCartao(coluna: string, id: string, alvo: string | null, posicao: 'antes' | 'depois', visiveis: string[]) {
+    const q = visao.quadro;
+    const chave = chaveOrdemCartoes(q.colunas, coluna);
+    const nova = moverNaOrdemGravada(q.ordemCartoes?.[chave] ?? [], visiveis, id, alvo, posicao);
+    const presentes = completo ? idsNaColuna(todos, q, ctx(), coluna) : undefined;
+    const ordemCartoes = comOrdemDaColuna(q.ordemCartoes, chave, nova, presentes);
+    const { ordemCartoes: _, ...resto } = q;
+    alterar({ quadro: ordemCartoes ? { ...resto, ordemCartoes } : resto });
+  }
+
   function renderConteudo() {
     const lista = ordenados();
     if (visao.modo === 'quadro') {
@@ -421,10 +448,7 @@ export function criarApp(d: DepsApp) {
         aoSelecionar: (i, m) => selecionar([i], m),
         aoAbrirPrazo: (i) => d.abrirPrazo(i),
         aoReordenarColuna: (de, para, chaves) => alterar({ quadro: { ...visao.quadro, ordemColunas: reordenarColunas(chaves, de, para) } }),
-        aoReordenarCartao: (coluna, id, alvo, posicao, ids) => {
-          const nova = reordenarCartoes(ids, id, alvo, posicao);
-          alterar({ quadro: { ...visao.quadro, ordemCartoes: { ...(visao.quadro.ordemCartoes ?? {}), [coluna]: nova } } });
-        },
+        aoReordenarCartao: (coluna, id, alvo, posicao, visiveis) => reordenarCartao(coluna, id, alvo, posicao, visiveis),
         aoEditarAnotacao: (i) => { const p = todos.find((x) => x.id === i); if (p && !p.sigiloso) editarAnotacao(edicao, p); },
         aoAlternarTarefa: (i, idx) => void alternarTarefa(i, idx),
         aoAlternarColuna: (chave) => alternarColunaQuadro(chave),
@@ -559,6 +583,11 @@ export function criarApp(d: DepsApp) {
       valor: [q.colunas], aoMudar: ([v]) => { extrasPedido = false; alterar({ quadro: { ...q, colunas: (v ?? 'marcador') as typeof q.colunas } }); },
     });
     const lim = h('input', { type: 'number', min: '0', max: '99', class: 'spro-num', value: String(q.limite), 'aria-label': 'Limite de cartões por coluna (0 = sem limite)', title: 'Limite de cartões por coluna (0 = sem limite)', onchange: (ev: Event) => alterar({ quadro: { ...q, limite: Math.max(0, Math.min(99, Number((ev.target as HTMLInputElement).value) || 0)) } }) });
+    const vazias = h('input', { type: 'checkbox', onchange: (ev: Event) => {
+      const { colunasVazias: _, ...resto } = visao.quadro;
+      alterar({ quadro: (ev.target as HTMLInputElement).checked ? { ...resto, colunasVazias: true } : resto });
+    } });
+    vazias.checked = q.colunasVazias === true;
     const raia = h('input', { type: 'checkbox', onchange: (ev: Event) => alterar({ quadro: { ...q, raiasPorResponsavel: (ev.target as HTMLInputElement).checked } }) });
     raia.checked = q.raiasPorResponsavel;
     const larguraAtual = q.larguraColuna ?? 280;
@@ -607,6 +636,7 @@ export function criarApp(d: DepsApp) {
       h('label', { class: 'spro-rotulo-inline' }, 'Limite ', lim),
       ctrlLargura,
       h('label', { class: 'spro-rotulo-inline' }, raia, ' Raias por responsável'),
+      ...(q.colunas === 'marcador' ? [h('label', { class: 'spro-rotulo-inline', title: 'Mostra marcadores sem processos, para arrastar cartões até eles' }, vazias, ' Colunas vazias')] : []),
       ...(btnRestaurarOrdem ? [btnRestaurarOrdem] : []),
       h('span', { class: 'spro-suave' }, q.colunas === 'marcador' || q.colunas === 'responsavel' ? 'Arraste cartões ou cabeçalhos das colunas.' : 'Arraste os cabeçalhos para reordenar as colunas.'),
     );
@@ -645,14 +675,27 @@ export function criarApp(d: DepsApp) {
     painel.replaceChildren(
       h('strong', {}, 'Visões salvas'),
       salvas.length ? h('ul', { class: 'spro-lista-visoes' }, ...salvas.map((v) => h('li', {},
-        h('button', { type: 'button', class: `spro-link${v.id === visaoSalvaId ? ' spro-ativa' : ''}`, onclick: () => { visaoSalvaId = v.id; busca.value = v.busca; alterar({ ...v, id: '' }); } }, v.nome),
+        h('button', { type: 'button', class: `spro-link${v.id === visaoSalvaId ? ' spro-ativa' : ''}`, onclick: () => { visaoSalvaId = v.id; busca.value = v.busca; alterar(aplicarVisaoSalva(v)); } }, v.nome),
         h('button', { type: 'button', class: 'spro-aviso-x', 'aria-label': `Excluir ${v.nome}`, title: 'Excluir', onclick: async () => { await gravar(excluirVisao(salvas, v.id), salvas); if (visaoSalvaId === v.id) visaoSalvaId = ''; abrirPainel('visoes'); abrirPainel('visoes'); } }, '×')))) : h('p', { class: 'spro-suave' }, 'Nenhuma visão salva ainda.'),
       h('div', { class: 'spro-linha-form' }, nome,
         h('button', { type: 'button', class: 'spro-bt', onclick: () => void salvar('nova') }, 'Salvar como nova'),
         atual && mudouDe(visao, atual) ? h('button', { type: 'button', class: 'spro-bt', onclick: () => void salvar('atualizar') }, 'Atualizar') : null));
   }
 
+  /** A visão salva não leva a ordem manual dos cartões (é local): aplicá-la mantém a que já existe neste navegador. */
+  function aplicarVisaoSalva(v: Visao): Visao {
+    const ordemCartoes = visao.quadro.ordemCartoes;
+    return { ...v, id: '', quadro: ordemCartoes ? { ...v.quadro, ordemCartoes } : v.quadro };
+  }
+
   function exportar() {
+    const linhas = linhasCsv(ordenados(), visao.modo === 'quadro' ? [...COLUNAS] : visao.colunas, ctx());
+    d.baixar(nomeArquivo(d.hoje()), gerarCsv(linhas), 'text/csv;charset=utf-8');
+    aviso(`${linhas.length - 1} processos exportados.`);
+  }
+
+  /** As 21 colunas fixas da visão nativa, para quem alimenta painéis com o `ListaProcessos_SEIPro`. */
+  function exportarCompleto() {
     const loc = doc.defaultView?.location;
     const urlBase = loc && /^https?:$/i.test(loc.protocol) ? `${loc.origin}${loc.pathname}` : '';
     const recebimentos = lerCacheRecebimentoPro(doc.defaultView?.localStorage);

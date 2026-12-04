@@ -2,6 +2,7 @@
 import { formatarData } from '../../../sei-comum/src/datas/dias';
 import type { Ctx } from './contexto';
 import { diasNaCaixa, diasParado, resumoDoPrazo } from './derivados';
+import { ultimoMarcador } from './grupos';
 import { rotuloIdade } from './idade';
 import { type Coluna, type Processo, ROTULO_COLUNA } from './tipos';
 
@@ -48,8 +49,6 @@ const celula = (p: Processo, c: Coluna, ctx: Ctx): string => {
       return sinaisDe(p).join('; ');
   }
 };
-
-import { ultimoMarcador } from './grupos';
 
 export function linhasCsv(processos: Processo[], colunas: Coluna[], ctx: Ctx): string[][] {
   return [colunas.map((c) => ROTULO_COLUNA[c]), ...processos.map((p) => colunas.map((c) => celula(p, c, ctx)))];
@@ -191,7 +190,7 @@ export function linhasCsvLegado(processos: Processo[], ctx: Ctx, opcoes: OpcoesC
 export function gerarCsvLegado(linhas: string[][]): string {
   const campo = (bruto: string) => {
     const semPontoVirgula = bruto.replace(/;/g, '');
-    const v = semPontoVirgula !== '-' && /^[=+@\t\r]/.test(semPontoVirgula) ? `'${semPontoVirgula}` : semPontoVirgula;
+    const v = semPontoVirgula !== '-' && /^[=+\-@\t\r]/.test(semPontoVirgula) ? `'${semPontoVirgula}` : semPontoVirgula;
     return /["\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
   };
   return `\uFEFF${linhas.map((l) => l.map(campo).join(';')).join('\r\n')}`;

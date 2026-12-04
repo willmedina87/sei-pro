@@ -216,6 +216,22 @@ checar(
   escolherSerie(SEM_ANEXO, "Vistoria F2.pdf") === null,
   JSON.stringify(escolherSerie(SEM_ANEXO, "Vistoria F2.pdf")),
 );
+// Sugestao 1415: um orgao sem "Anexo" mas com "DFI - Controle de Anexo" tinha todo arquivo de nome livre
+// enviado com esse tipo, porque o nome apenas CONTINHA "anexo".
+const SO_CONTROLE_DE_ANEXO = [
+  { nome: "Abaixo-Assinado", valor: "1" },
+  { nome: "DFI - Controle de Anexo", valor: "9" },
+  { nome: "Relatório", valor: "63" },
+];
+checar(
+  "tipo que so contem 'anexo' NAO e escolhido: devolve nulo para perguntar",
+  escolherSerie(SO_CONTROLE_DE_ANEXO, "Vistoria F2.pdf") === null,
+  JSON.stringify(escolherSerie(SO_CONTROLE_DE_ANEXO, "Vistoria F2.pdf")),
+);
+checar(
+  "o tipo padrao configurado resolve o orgao com 'Controle de Anexo'",
+  escolherSerie(SO_CONTROLE_DE_ANEXO, "Vistoria.pdf", undefined, "DFI - Controle de Anexo")?.valor === "9",
+);
 checar(
   "sem Anexo, o nome do arquivo continua escolhendo",
   escolherSerie(SEM_ANEXO, "Relatorio vistoria.pdf")?.valor === "63",
@@ -441,10 +457,10 @@ checar(
 {
   const { readFileSync } = await import("node:fs");
   const { runInNewContext } = await import("node:vm");
-  const js = readFileSync(new URL("../../dist/js/sei-pro-proc-lote.js", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../../dist/js/sei-functions-pro.js", import.meta.url), "utf8");
   const tabela = /var PROCLOTE_TROCAS = \{[\s\S]*?\n\};/.exec(js)?.[0];
   const funcao = /var procLote_paraLatin1 = \(texto\) => \{[\s\S]*?\n\};/.exec(js)?.[0];
-  checar("a funcao do Processos em Lote foi encontrada no dist", Boolean(tabela && funcao));
+  checar("a funcao procLote_paraLatin1 foi encontrada no dist (sei-functions-pro.js)", Boolean(tabela && funcao));
   if (tabela && funcao) {
     const ctx: { PROCLOTE_TROCAS?: Record<string, string>; procLote_paraLatin1?: (t: string) => string } = {};
     runInNewContext(`${tabela}\n${funcao}\nthis.PROCLOTE_TROCAS = PROCLOTE_TROCAS; this.procLote_paraLatin1 = procLote_paraLatin1;`, ctx);

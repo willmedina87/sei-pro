@@ -3,7 +3,7 @@
   "name": "SEI Pro Lab",
   "short_name": "SEI Pro Lab",
   "description": "Adiciona ao Sistema Eletrônico de Informações (SEI) funções avançadas",
-  "version": "3.8",
+  "version": "3.9.6",
   "author": "Pedro Henrique Soares",
   "homepage_url": "https://seipro.app",
   "icons": {
@@ -29,6 +29,45 @@
     "default_path": "html/painel.html"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "*://*.br/sei/*",
+        "*://*.br/sip/*",
+        "*://*.br/*/sei/*",
+        "*://*.br/*/sip/*",
+        "*://*.br/*controlador*.php?acao=*",
+        "*://*.org/sei/*",
+        "*://*.rio/sei/*",
+        "*://*.org/sip/*",
+        "*://*.rio/sip/*",
+        "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
+        "*://sip-sei.ans.gov.br/*"
+      ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*",
+        "*://*.br/*login.php*",
+        "*://*.br/sip/*controlador.php*",
+        "*://*.br/sei/*controlador_externo.php*",
+        "*://*.br/*/sip/*controlador.php*",
+        "*://*.br/*/sei/*controlador_externo.php*",
+        "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
+        "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
+        "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
+        "*://sip-sei.ans.gov.br/login.php*",
+        "*://sip-sei.ans.gov.br/controlador.php*",
+        "*://sip-sei.ans.gov.br/controlador_externo.php*",
+        "*://sistemas.unir.br/sip/*"
+      ],
+      "js": [
+        "js/protecao-sessao.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    },
     {
       "js": [
         "js/lib/jquery-3.4.1.min.js",
@@ -63,8 +102,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -75,8 +117,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -105,8 +150,11 @@
         "*://*.br/*/sei/*",
         "*://*.br/*/login.php*sigla_sistema=SEI*",
         "*://*.org/sip/*login.php*",
+        "*://*.rio/sip/*login.php*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/login.php*sigla_sistema=SEI*",
+        "*://*.rio/login.php*sigla_sistema=SEI*",
         "*://sip-sei.ans.br/sip/login.php*",
         "*://sip-sei.ans.gov.br/*",
         "*://sip-sei.ans.gov.br/controlador.php*",
@@ -134,10 +182,15 @@
         "*://*.br/*/login.php*sigla_sistema=SEI*",
         "*://*.br/*controlador.php?acao=documento_assinar*",
         "*://*.org/sip/*login.php*",
+        "*://*.rio/sip/*login.php*",
         "*://*.org/sip/login.php*",
+        "*://*.rio/sip/login.php*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/login.php*sigla_sistema=SEI*",
+        "*://*.rio/login.php*sigla_sistema=SEI*",
         "*://*.org/*controlador.php?acao=documento_assinar*",
+        "*://*.rio/*controlador.php?acao=documento_assinar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=documento_assinar*",
         "*://sip-sei.ans.br/sip/login.php*",
         "*://sip-sei.ans.gov.br/*",
@@ -187,14 +240,23 @@
         "*://*.br/*controlador.php?acao=bloco_assinatura_listar*",
         "*://*.br/*controlador.php?acao=acompanhamento_listar*",
         "*://*.org/*controlador.php?acao=procedimento_trabalhar*",
+        "*://*.rio/*controlador.php?acao=procedimento_trabalhar*",
         "*://*.org/*controlador.php?acao=procedimento_controlar*",
+        "*://*.rio/*controlador.php?acao=procedimento_controlar*",
         "*://*.org/*controlador.php?acao=rel_bloco_protocolo_listar*",
+        "*://*.rio/*controlador.php?acao=rel_bloco_protocolo_listar*",
         "*://*.org/*controlador.php?acao=bloco_interno_listar*",
+        "*://*.rio/*controlador.php?acao=bloco_interno_listar*",
         "*://*.org/*controlador.php?acao=procedimento_sobrestado_listar*",
+        "*://*.rio/*controlador.php?acao=procedimento_sobrestado_listar*",
         "*://*.org/*controlador.php?acao=contato_listar*",
+        "*://*.rio/*controlador.php?acao=contato_listar*",
         "*://*.org/*controlador.php?acao=bloco_reuniao_listar*",
+        "*://*.rio/*controlador.php?acao=bloco_reuniao_listar*",
         "*://*.org/*controlador.php?acao=bloco_assinatura_listar*",
+        "*://*.rio/*controlador.php?acao=bloco_assinatura_listar*",
         "*://*.org/*controlador.php?acao=acompanhamento_listar*",
+        "*://*.rio/*controlador.php?acao=acompanhamento_listar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=procedimento_trabalhar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=procedimento_controlar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=rel_bloco_protocolo_listar*",
@@ -223,11 +285,27 @@
       "matches": [
         "*://*.br/*controlador.php?acao=procedimento_controlar*",
         "*://*.org/*controlador.php?acao=procedimento_controlar*",
+        "*://*.rio/*controlador.php?acao=procedimento_controlar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=procedimento_controlar*"
       ],
       "exclude_matches": [
         "*://sei.antaq1.gov.br/*"
       ]
+    },
+    {
+      "js": [
+        "js/init_aviso_atribuicao.js"
+      ],
+      "matches": [
+        "*://*.br/*controlador.php?acao=procedimento_controlar*",
+        "*://*.org/*controlador.php?acao=procedimento_controlar*",
+        "*://*.rio/*controlador.php?acao=procedimento_controlar*",
+        "*://sip-sei.ans.gov.br/controlador.php?acao=procedimento_controlar*"
+      ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*"
+      ],
+      "run_at": "document_idle"
     },
     {
       "js": [
@@ -243,6 +321,7 @@
       "matches": [
         "*://*.br/*controlador.php?acao=procedimento_visualizar*",
         "*://*.org/*controlador.php?acao=procedimento_visualizar*",
+        "*://*.rio/*controlador.php?acao=procedimento_visualizar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=procedimento_visualizar*"
       ],
       "exclude_matches": [
@@ -258,6 +337,7 @@
       "matches": [
         "*://*.br/*controlador.php?acao=arvore_visualizar*",
         "*://*.org/*controlador.php?acao=arvore_visualizar*",
+        "*://*.rio/*controlador.php?acao=arvore_visualizar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=arvore_visualizar*"
       ],
       "exclude_matches": [
@@ -274,7 +354,9 @@
         "*://*.br/*controlador.php?acao=documento_visualizar&acao_origem=procedimento_visualizar&id_documento=*",
         "*://*.br/*controlador.php?acao=arvore_processar_html*",
         "*://*.org/*controlador.php?acao=documento_visualizar&acao_origem=procedimento_visualizar&id_documento=*",
+        "*://*.rio/*controlador.php?acao=documento_visualizar&acao_origem=procedimento_visualizar&id_documento=*",
         "*://*.org/*controlador.php?acao=arvore_processar_html*",
+        "*://*.rio/*controlador.php?acao=arvore_processar_html*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=arvore_processar_html*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=documento_visualizar&acao_origem=procedimento_visualizar&id_documento=*"
       ],
@@ -305,14 +387,45 @@
         "*://*.br/*controlador.php?acao=secao_modelo_alterar*",
         "*://*.br/*controlador.php?acao=texto_padrao_interno_cadastrar*",
         "*://*.org/*controlador.php?acao=editor_montar*",
+        "*://*.rio/*controlador.php?acao=editor_montar*",
         "*://*.org/*controlador.php?acao=texto_padrao_interno_alterar*",
+        "*://*.rio/*controlador.php?acao=texto_padrao_interno_alterar*",
         "*://*.org/*controlador.php?acao=secao_modelo_alterar*",
+        "*://*.rio/*controlador.php?acao=secao_modelo_alterar*",
         "*://*.org/*controlador.php?acao=texto_padrao_interno_cadastrar*",
+        "*://*.rio/*controlador.php?acao=texto_padrao_interno_cadastrar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=editor_montar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=texto_padrao_interno_alterar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=secao_modelo_alterar*",
         "*://sip-sei.ans.gov.br/controlador.php?acao=texto_padrao_interno_cadastrar*"
       ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*"
+      ]
+    },
+    {
+      "matches": [
+        "*://*.br/*controlador.php?acao=editor_montar*",
+        "*://*.br/*controlador.php?acao=texto_padrao_interno_alterar*",
+        "*://*.br/*controlador.php?acao=secao_modelo_alterar*",
+        "*://*.br/*controlador.php?acao=texto_padrao_interno_cadastrar*",
+        "*://*.org/*controlador.php?acao=editor_montar*",
+        "*://*.rio/*controlador.php?acao=editor_montar*",
+        "*://*.org/*controlador.php?acao=texto_padrao_interno_alterar*",
+        "*://*.rio/*controlador.php?acao=texto_padrao_interno_alterar*",
+        "*://*.org/*controlador.php?acao=secao_modelo_alterar*",
+        "*://*.rio/*controlador.php?acao=secao_modelo_alterar*",
+        "*://*.org/*controlador.php?acao=texto_padrao_interno_cadastrar*",
+        "*://*.rio/*controlador.php?acao=texto_padrao_interno_cadastrar*",
+        "*://sip-sei.ans.gov.br/controlador.php?acao=editor_montar*",
+        "*://sip-sei.ans.gov.br/controlador.php?acao=texto_padrao_interno_alterar*",
+        "*://sip-sei.ans.gov.br/controlador.php?acao=secao_modelo_alterar*",
+        "*://sip-sei.ans.gov.br/controlador.php?acao=texto_padrao_interno_cadastrar*"
+      ],
+      "js": [
+        "js/init_editor.js"
+      ],
+      "run_at": "document_end",
       "exclude_matches": [
         "*://sei.antaq1.gov.br/*"
       ]
@@ -328,8 +441,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -340,8 +456,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -360,8 +479,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -372,8 +494,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -394,8 +519,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -406,8 +534,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -427,8 +558,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -439,8 +573,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -448,6 +585,84 @@
       ],
       "all_frames": true,
       "run_at": "document_start"
+    },
+    {
+      "js": [
+        "js/init_processo_arvore.js"
+      ],
+      "matches": [
+        "*://*.br/sei/*",
+        "*://*.br/sip/*",
+        "*://*.br/*/sei/*",
+        "*://*.br/*/sip/*",
+        "*://*.br/*controlador*.php?acao=*",
+        "*://*.org/sei/*",
+        "*://*.rio/sei/*",
+        "*://*.org/sip/*",
+        "*://*.rio/sip/*",
+        "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
+        "*://sip-sei.ans.gov.br/*"
+      ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*",
+        "*://*.br/*login.php*",
+        "*://*.br/sip/*controlador.php*",
+        "*://*.br/sei/*controlador_externo.php*",
+        "*://*.br/*/sip/*controlador.php*",
+        "*://*.br/*/sei/*controlador_externo.php*",
+        "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
+        "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
+        "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
+        "*://sip-sei.ans.gov.br/login.php*",
+        "*://sip-sei.ans.gov.br/controlador.php*",
+        "*://sip-sei.ans.gov.br/controlador_externo.php*",
+        "*://sistemas.unir.br/sip/*"
+      ],
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
+      "js": [
+        "js/init_processo_capa.js"
+      ],
+      "matches": [
+        "*://*.br/sei/*",
+        "*://*.br/sip/*",
+        "*://*.br/*/sei/*",
+        "*://*.br/*/sip/*",
+        "*://*.br/*controlador*.php?acao=*",
+        "*://*.org/sei/*",
+        "*://*.rio/sei/*",
+        "*://*.org/sip/*",
+        "*://*.rio/sip/*",
+        "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
+        "*://sip-sei.ans.gov.br/*"
+      ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*",
+        "*://*.br/*login.php*",
+        "*://*.br/sip/*controlador.php*",
+        "*://*.br/sei/*controlador_externo.php*",
+        "*://*.br/*/sip/*controlador.php*",
+        "*://*.br/*/sei/*controlador_externo.php*",
+        "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
+        "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
+        "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
+        "*://sip-sei.ans.gov.br/login.php*",
+        "*://sip-sei.ans.gov.br/controlador.php*",
+        "*://sip-sei.ans.gov.br/controlador_externo.php*",
+        "*://sistemas.unir.br/sip/*"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
     },
     {
       "js": [
@@ -460,8 +675,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -472,8 +690,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -493,8 +714,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -505,8 +729,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -526,8 +753,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -538,8 +768,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -559,8 +792,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -571,8 +807,50 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
+        "*://sip-sei.ans.gov.br/login.php*",
+        "*://sip-sei.ans.gov.br/controlador.php*",
+        "*://sip-sei.ans.gov.br/controlador_externo.php*",
+        "*://sistemas.unir.br/sip/*"
+      ],
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
+      "js": [
+        "js/init_comparador.js"
+      ],
+      "matches": [
+        "*://*.br/sei/*",
+        "*://*.br/sip/*",
+        "*://*.br/*/sei/*",
+        "*://*.br/*/sip/*",
+        "*://*.br/*controlador*.php?acao=*",
+        "*://*.org/sei/*",
+        "*://*.rio/sei/*",
+        "*://*.org/sip/*",
+        "*://*.rio/sip/*",
+        "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
+        "*://sip-sei.ans.gov.br/*"
+      ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*",
+        "*://*.br/*login.php*",
+        "*://*.br/sip/*controlador.php*",
+        "*://*.br/sei/*controlador_externo.php*",
+        "*://*.br/*/sip/*controlador.php*",
+        "*://*.br/*/sei/*controlador_externo.php*",
+        "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
+        "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
+        "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -592,8 +870,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -604,8 +885,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -625,8 +909,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -637,8 +924,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -658,8 +948,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -670,8 +963,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -691,8 +987,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -703,8 +1002,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -724,8 +1026,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -736,8 +1041,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -757,8 +1065,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -769,8 +1080,50 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
+        "*://sip-sei.ans.gov.br/login.php*",
+        "*://sip-sei.ans.gov.br/controlador.php*",
+        "*://sip-sei.ans.gov.br/controlador_externo.php*",
+        "*://sistemas.unir.br/sip/*"
+      ],
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
+      "js": [
+        "js/init_base_conhecimento.js"
+      ],
+      "matches": [
+        "*://*.br/sei/*",
+        "*://*.br/sip/*",
+        "*://*.br/*/sei/*",
+        "*://*.br/*/sip/*",
+        "*://*.br/*controlador*.php?acao=*",
+        "*://*.org/sei/*",
+        "*://*.rio/sei/*",
+        "*://*.org/sip/*",
+        "*://*.rio/sip/*",
+        "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
+        "*://sip-sei.ans.gov.br/*"
+      ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*",
+        "*://*.br/*login.php*",
+        "*://*.br/sip/*controlador.php*",
+        "*://*.br/sei/*controlador_externo.php*",
+        "*://*.br/*/sip/*controlador.php*",
+        "*://*.br/*/sei/*controlador_externo.php*",
+        "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
+        "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
+        "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -790,8 +1143,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -802,8 +1158,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -824,8 +1183,11 @@
         "*://*.br/*/sip/*",
         "*://*.br/*controlador*.php?acao=*",
         "*://*.org/sei/*",
+        "*://*.rio/sei/*",
         "*://*.org/sip/*",
+        "*://*.rio/sip/*",
         "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
         "*://sip-sei.ans.gov.br/*"
       ],
       "exclude_matches": [
@@ -836,8 +1198,11 @@
         "*://*.br/*/sip/*controlador.php*",
         "*://*.br/*/sei/*controlador_externo.php*",
         "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
         "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
         "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
         "*://sip-sei.ans.gov.br/login.php*",
         "*://sip-sei.ans.gov.br/controlador.php*",
         "*://sip-sei.ans.gov.br/controlador_externo.php*",
@@ -849,7 +1214,7 @@
     },
     {
       "js": [
-        "js/init_blocos_assinatura.js"
+        "js/init_modelo_limpo.js"
       ],
       "matches": [
         "*://*.br/sei/*",
@@ -878,6 +1243,80 @@
         "*://sistemas.unir.br/sip/*"
       ],
       "all_frames": true,
+      "run_at": "document_idle",
+      "match_about_blank": true
+    },
+    {
+      "js": [
+        "js/init_termo_abertura.js"
+      ],
+      "matches": [
+        "*://*.br/sei/*",
+        "*://*.br/sip/*",
+        "*://*.br/*/sei/*",
+        "*://*.br/*/sip/*",
+        "*://*.br/*controlador*.php?acao=*",
+        "*://*.org/sei/*",
+        "*://*.org/sip/*",
+        "*://*.org/*controlador*.php?acao=*",
+        "*://sip-sei.ans.gov.br/*"
+      ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*",
+        "*://*.br/*login.php*",
+        "*://*.br/sip/*controlador.php*",
+        "*://*.br/sei/*controlador_externo.php*",
+        "*://*.br/*/sip/*controlador.php*",
+        "*://*.br/*/sei/*controlador_externo.php*",
+        "*://*.org/*login.php*",
+        "*://*.org/sip/*controlador.php*",
+        "*://*.org/sei/*controlador_externo.php*",
+        "*://sip-sei.ans.gov.br/login.php*",
+        "*://sip-sei.ans.gov.br/controlador.php*",
+        "*://sip-sei.ans.gov.br/controlador_externo.php*",
+        "*://sistemas.unir.br/sip/*"
+      ],
+      "all_frames": false,
+      "run_at": "document_idle",
+      "match_about_blank": true
+    },
+    {
+      "js": [
+        "js/init_blocos_assinatura.js"
+      ],
+      "matches": [
+        "*://*.br/sei/*",
+        "*://*.br/sip/*",
+        "*://*.br/*/sei/*",
+        "*://*.br/*/sip/*",
+        "*://*.br/*controlador*.php?acao=*",
+        "*://*.org/sei/*",
+        "*://*.rio/sei/*",
+        "*://*.org/sip/*",
+        "*://*.rio/sip/*",
+        "*://*.org/*controlador*.php?acao=*",
+        "*://*.rio/*controlador*.php?acao=*",
+        "*://sip-sei.ans.gov.br/*"
+      ],
+      "exclude_matches": [
+        "*://sei.antaq1.gov.br/*",
+        "*://*.br/*login.php*",
+        "*://*.br/sip/*controlador.php*",
+        "*://*.br/sei/*controlador_externo.php*",
+        "*://*.br/*/sip/*controlador.php*",
+        "*://*.br/*/sei/*controlador_externo.php*",
+        "*://*.org/*login.php*",
+        "*://*.rio/*login.php*",
+        "*://*.org/sip/*controlador.php*",
+        "*://*.rio/sip/*controlador.php*",
+        "*://*.org/sei/*controlador_externo.php*",
+        "*://*.rio/sei/*controlador_externo.php*",
+        "*://sip-sei.ans.gov.br/login.php*",
+        "*://sip-sei.ans.gov.br/controlador.php*",
+        "*://sip-sei.ans.gov.br/controlador_externo.php*",
+        "*://sistemas.unir.br/sip/*"
+      ],
+      "all_frames": true,
       "run_at": "document_idle"
     }
   ],
@@ -889,6 +1328,7 @@
     {
       "resources": [
         "js/lib/jquery-3.4.1.min.js",
+        "js/lib/jquery-preservar-plugins-pro.js",
         "js/lib/jquery-ui.min.js",
         "js/lib/jmespath.min.js",
         "js/lib/purify.min.js",
@@ -925,8 +1365,6 @@
         "js/lib/favico-0.3.10.min.js",
         "js/lib/papaparse.js",
         "js/lib/jschardet.min.js",
-        "js/lib/diff2html.min.js",
-        "js/lib/tesseract.min.js",
         "js/lib/mammoth.browser.min.js",
         "js/lib/modalLink.js",
         "js/sei-functions-pro.js",
@@ -940,12 +1378,9 @@
         "js/modules/editor/*.js",
         "js/sei-pro-arvore.js",
         "js/sei-pro-visualizacao.js",
-        "js/sei-pro-favoritos.js",
         "js/sei-pro-icons.js",
         "js/sei-legis.js",
         "js/sei-pro-visualizacao-chosen.js",
-        "js/sei-pro-docs-lote.js",
-        "js/sei-pro-proc-lote.js",
         "icons/lab/icon-32.png",
         "css/sei-pro.css",
         "css/frappe-gantt.css",
@@ -1023,6 +1458,7 @@
         "icons/menu/gemini.svg",
         "icons/menu/doc_lote.svg",
         "icons/menu/compare_doc.svg",
+        "icons/menu/hashcode.svg",
         "icons/menu/acao_lote.svg",
         "icons/menu/reabertura.svg",
         "css/images/layers-2x.png",
@@ -1050,6 +1486,10 @@
         "html/documentos-lote.html",
         "js/documentos-lote/app.js",
         "css/documentos-lote.css",
+        "html/comparador-documentos.html",
+        "js/comparador/app.js",
+        "js/comparador/worker.js",
+        "css/comparador-documentos.css",
         "html/projetos.html",
         "js/projetos/app.js",
         "css/projetos.css",
@@ -1062,6 +1502,7 @@
         "js/demandas/balao.js",
         "js/demandas/pagina-comum.js",
         "css/demandas.css",
+        "js/base-conhecimento/pagina.js",
         "icons/menu/favoritos.svg",
         "js/estudio/estudio.js",
         "icons/menu/fluxos.svg",
@@ -1110,11 +1551,14 @@
         "icons/menu/table.png",
         "icons/menu/legis.png",
         "icons/menu/openai.png",
-        "js/sei-pro-agente-editor.js"
+        "js/sei-pro-agente-editor.js",
+        "js/editor/pagina.js",
+        "js/modelo-limpo-pagina.js"
       ],
       "matches": [
         "*://*.br/*",
-        "*://*.org/*"
+        "*://*.org/*",
+        "*://*.rio/*"
       ],
       "exclude_matches": [
         "*://sei.antaq1.gov.br/*"
@@ -1131,6 +1575,7 @@
   ],
   "optional_permissions": [
     "notifications",
-    "downloads"
+    "downloads",
+    "idle"
   ]
 }

@@ -49,6 +49,105 @@ export const SECOES_GERAL: Secao[] = [
         visivelEm: "lab",
       },
       {
+        nome: "avisoatribuicao",
+        rotulo: "Avisar quando um processo for atribuído a mim",
+        ajuda:
+          "Notificação de área de trabalho quando um processo passa a estar atribuído a você. Com a aba do Controle de Processos aberta em segundo plano, o SEI Pro a recarrega no intervalo escolhido, só de segunda a sexta, dentro da faixa de horário e com o computador em uso.",
+        tipo: "chave",
+        icone: "fa fa-bell",
+        manual: "AVISOATRIBUICAO",
+        padrao: false,
+        visivelEm: "com-idle",
+      },
+      {
+        nome: "avisoatribuicao_intervalo",
+        rotulo: "Intervalo entre as verificações",
+        tipo: "selecao",
+        icone: "far fa-clock",
+        manual: "AVISOATRIBUICAO",
+        escolhas: [
+          { valor: "15", rotulo: "A cada 15 minutos" },
+          { valor: "30", rotulo: "A cada 30 minutos" },
+          { valor: "60", rotulo: "A cada 60 minutos" },
+        ],
+        padrao: "30",
+        visivelEm: "com-idle",
+        dependencias: [
+          {
+            de: "avisoatribuicao",
+            quando: true,
+          },
+        ],
+      },
+      {
+        nome: "avisoatribuicao_inicio",
+        rotulo: "Verificar a partir das",
+        tipo: "selecao",
+        icone: "far fa-sun",
+        manual: "AVISOATRIBUICAO",
+        escolhas: [
+          { valor: "6", rotulo: "6h" },
+          { valor: "7", rotulo: "7h" },
+          { valor: "8", rotulo: "8h" },
+          { valor: "9", rotulo: "9h" },
+          { valor: "10", rotulo: "10h" },
+          { valor: "11", rotulo: "11h" },
+          { valor: "12", rotulo: "12h" },
+          { valor: "13", rotulo: "13h" },
+          { valor: "14", rotulo: "14h" },
+        ],
+        padrao: "8",
+        visivelEm: "com-idle",
+        dependencias: [
+          {
+            de: "avisoatribuicao",
+            quando: true,
+          },
+        ],
+      },
+      {
+        nome: "avisoatribuicao_fim",
+        rotulo: "Verificar até as",
+        tipo: "selecao",
+        icone: "far fa-moon",
+        manual: "AVISOATRIBUICAO",
+        escolhas: [
+          { valor: "10", rotulo: "10h" },
+          { valor: "11", rotulo: "11h" },
+          { valor: "12", rotulo: "12h" },
+          { valor: "13", rotulo: "13h" },
+          { valor: "14", rotulo: "14h" },
+          { valor: "15", rotulo: "15h" },
+          { valor: "16", rotulo: "16h" },
+          { valor: "17", rotulo: "17h" },
+          { valor: "18", rotulo: "18h" },
+          { valor: "19", rotulo: "19h" },
+          { valor: "20", rotulo: "20h" },
+          { valor: "21", rotulo: "21h" },
+          { valor: "22", rotulo: "22h" },
+        ],
+        padrao: "18",
+        visivelEm: "com-idle",
+        dependencias: [
+          {
+            de: "avisoatribuicao",
+            quando: true,
+          },
+        ],
+      },
+      {
+        nome: "baseconhecimento",
+        rotulo: "Base de Conhecimento em pastas (árvore de pastas e coluna 'Pasta' na lista)",
+        ajuda:
+          "Organiza a Base de Conhecimento da unidade em pastas hierárquicas e acrescenta a coluna 'Pasta' na lista nativa, com filtro por pasta. A organização fica num Texto Padrão da unidade (consentimento na primeira gravação). Só organiza: os itens continuam sendo criados e editados nas telas do SEI. Desligada por padrão.",
+        tipo: "chave",
+        icone: "fa fa-folder-open",
+        manual: "BASECONHECIMENTO",
+        padrao: false,
+        // Modulo so do Lab: no pacote oficial o content script nao vai (receita do pacote) e o interruptor nao faria nada.
+        visivelEm: "lab",
+      },
+      {
         nome: "gerenciarprazos",
         rotulo: "Controlar Prazos",
         tipo: "chave",
@@ -245,6 +344,16 @@ export const SECOES_GERAL: Secao[] = [
         manual: "AUTOPREENCHERSENHA",
         padrao: false,
       },
+      {
+        nome: "protegersessao",
+        rotulo: 'Proteger a sessão contra abas antigas do SEI (evita a queda por "Hash inválido")',
+        ajuda:
+          "Quando você entra no SEI de novo, as abas e janelas abertas antes desse login ganham um aviso que bloqueia o uso. Isso impede que um link antigo derrube o seu login atual.",
+        tipo: "chave",
+        icone: "fas fa-shield-alt",
+        manual: "PROTECAOSESSAO",
+        padrao: false,
+      },
     ],
   },
   {
@@ -270,6 +379,14 @@ export const SECOES_GERAL: Secao[] = [
         visivelEm: "fora-antaq",
       },
       {
+        nome: "modelolimpo",
+        rotulo: "Gerar documento com modelo limpo (remove a formatação herdada do Google Docs e do editor antigo)",
+        tipo: "chave",
+        icone: "fa fa-broom",
+        manual: "MODELOLIMPO",
+        padrao: false,
+      },
+      {
         nome: "revisaotexto",
         rotulo: "Revisão de texto no editor de documentos",
         tipo: "chave",
@@ -290,7 +407,14 @@ export const SECOES_GERAL: Secao[] = [
         rotulo: "Mini barra de formatação flutuante ao selecionar texto no editor",
         tipo: "chave",
         icone: "fas fa-wand-magic-sparkles",
-        padrao: true,
+        padrao: false,
+      },
+      {
+        nome: "estilosfrequentes",
+        rotulo: "Estilos mais usados no topo da lista de estilos do editor",
+        tipo: "chave",
+        icone: "fas fa-star",
+        padrao: false,
       },
       {
         nome: "ditado",
@@ -485,6 +609,29 @@ export const SECOES_GERAL: Secao[] = [
         padrao: true,
       },
       {
+        nome: "processoparado",
+        rotulo: "Avisar na capa do processo quando ele estiver parado na unidade há mais de (dias; 0 desliga o aviso)",
+        ajuda: 'O card "Na unidade atual" da capa ganha destaque quando o processo está há mais dias que este limite na sua unidade.',
+        tipo: "numero",
+        icone: "fa fa-hourglass-half",
+        padrao: 15,
+        min: 0,
+        max: 3650,
+        // A capa nova so existe no pacote do Lab.
+        visivelEm: "lab",
+      },
+      {
+        nome: "filtroarvore",
+        rotulo: "Filtro acima da árvore do processo (busca e chips Não assinados, Externos e Cancelados)",
+        ajuda:
+          "Põe uma busca e três botões acima da lista de documentos da árvore para mostrar só o que interessa. Só esconde linhas na tela: não altera o processo nem faz consultas ao SEI. Para incluir os documentos de uma pasta, abra a pasta antes.",
+        tipo: "chave",
+        icone: "fa fa-filter",
+        padrao: true,
+        // O filtro so existe no pacote do Lab.
+        visivelEm: "lab",
+      },
+      {
         nome: "resizearvore",
         rotulo: "Redimensionar automaticamente a árvore do processo pela sua largura total",
         tipo: "chave",
@@ -538,6 +685,16 @@ export const SECOES_GERAL: Secao[] = [
         tipo: "chave",
         icone: "fas fa-paragraph",
         manual: "PARAGRAFOSNUMERADOS",
+        padrao: false,
+      },
+      {
+        nome: "exportargoogledocs",
+        rotulo: "Botão Exportar para Google Docs na visualização do documento",
+        ajuda:
+          "Copia o documento formatado para a área de transferência e abre um documento novo no Google Docs da sua conta, para colar. O conteúdo sai do SEI: não é oferecido em documento sigiloso e pede confirmação em documento restrito.",
+        tipo: "chave",
+        icone: "fab fa-google-drive",
+        manual: "BAIXARDOCUMENTO",
         padrao: false,
       },
       {
@@ -727,6 +884,79 @@ export const SECOES_GERAL: Secao[] = [
           },
         ],
       },
+      {
+        nome: "docprocessonovo",
+        rotulo: "Documento de abertura do processo (ex.: Termo de Abertura): oferecer no processo novo e/ou criar por um botão",
+        ajuda:
+          "O SEI Pro inclui no processo o tipo de documento escolhido abaixo, público e com o modelo do próprio tipo, sempre com um clique seu: no aviso que aparece ao abrir um processo novo e/ou no botão da barra do processo, que o cria num processo já existente e o põe em primeiro na árvore. Para identificar os tipos, deixe o SEI aberto numa aba do navegador.",
+        tipo: "chave",
+        icone: "fa fa-file-medical",
+        manual: "TERMOABERTURA",
+        padrao: false,
+      },
+      {
+        nome: "docprocessonovo_tipo",
+        rotulo: "Tipo de documento: informe o nº SEI de um documento desse tipo e clique em Identificar tipo",
+        ajuda: "Qualquer documento do tipo que você quer criar serve, por exemplo um Termo de Abertura de outro processo.",
+        tipo: "identificar",
+        identificar: { alvo: "documento" },
+        icone: "fa fa-file-alt",
+        padrao: "",
+        dependencias: [
+          {
+            de: "docprocessonovo",
+            quando: true,
+          },
+        ],
+      },
+      {
+        nome: "docprocessonovo_auto",
+        rotulo: "Oferecer a criação ao abrir um processo novo",
+        ajuda:
+          "Logo depois de salvar um processo novo (Iniciar Processo), um aviso no canto da tela pergunta se quer criar o documento, com o botão Criar. Nada é enviado ao SEI antes do clique. Fechar o aviso (X) dispensa a oferta naquele processo.",
+        tipo: "chave",
+        icone: "fa fa-magic",
+        padrao: true,
+        dependencias: [
+          {
+            de: "docprocessonovo",
+            quando: true,
+          },
+        ],
+      },
+      {
+        nome: "docprocessonovo_processos",
+        rotulo: "Em quais tipos de processo oferecer: informe o número de um processo de cada tipo (nenhum = todos)",
+        tipo: "identificar",
+        identificar: { alvo: "processo", multiplo: true },
+        icone: "fa fa-folder-open",
+        padrao: "",
+        dependencias: [
+          {
+            de: "docprocessonovo",
+            quando: true,
+          },
+          {
+            de: "docprocessonovo_auto",
+            quando: true,
+          },
+        ],
+      },
+      {
+        nome: "docprocessonovo_botao",
+        rotulo: "Botão na barra do processo: criar o documento num processo já existente e pô-lo em primeiro na árvore",
+        ajuda:
+          'Aparece ao lado do "Incluir Documento". Se o processo já tiver um documento desse tipo, o botão oferece movê-lo para o primeiro lugar em vez de criar outro.',
+        tipo: "chave",
+        icone: "fa fa-sort-amount-up",
+        padrao: true,
+        dependencias: [
+          {
+            de: "docprocessonovo",
+            quando: true,
+          },
+        ],
+      },
     ],
   },
 ];
@@ -763,13 +993,5 @@ export const OPCOES_COMPLEMENTOS: Opcao[] = [
     icone: "fa fa-bolt",
     manual: "DESATIVACONSULTAS",
     padrao: false,
-  },
-  {
-    nome: "sincronizarprocessos",
-    rotulo: "Sincronizar Base de Processos",
-    tipo: "chave",
-    icone: "fas fa-folder-open",
-    padrao: true,
-    visivelEm: "lab",
   },
 ];

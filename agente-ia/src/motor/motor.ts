@@ -18,10 +18,11 @@
 import type { Pseudonimos } from "@nucleo/privacidade/anonimizar";
 import { nonceDaConversa } from "../seguranca/envelope";
 import { validar } from "./esquema";
-import type { ContextoTool, DefTool, EstadoConversa, RegistroTools } from "./tools";
+import type { ContextoTool, DefTool, EstadoConversa, RegistroTools, ServicoDeImagens } from "./tools";
 import type {
   ChamadaTool,
   DecisaoPlano,
+  ImagemPronta,
   InterfaceMotor,
   Mensagem,
   PassoPlano,
@@ -48,6 +49,8 @@ export interface OpcoesMotor {
   regras?: (passos: Array<{ tool: string; rotulo: string; args: Record<string, unknown> }>) => { bloqueios: unknown[]; avisos: string[]; recado: string };
   /** Roda um agente auxiliar de leitura com contexto próprio (ver painel/main.ts). */
   delegar?: (tarefa: string, sinal: AbortSignal) => Promise<string>;
+  /** Recorte e visão para o `ver_imagem`; só a conversa principal recebe. */
+  imagens?: ServicoDeImagens;
   /** Guarda um fato sobre a unidade (ver painel/memoria.ts). */
   lembrar?: (fato: string) => Promise<{ guardado: boolean; motivo?: string }>;
   /** Lê a tela atual da aba do SEI. */
@@ -90,7 +93,9 @@ export class Motor {
   private readonly nonce = nonceDaConversa();
   private controlador: AbortController | null = null;
   private usoTotal: Uso = { entrada: 0, saida: 0, custo: 0 };
-  readonly estado: EstadoConversa = { consentimentoRestrito: null, anexos: [] };
+  readonly estado: EstadoConversa = { consentimentoRestrito: null, anexos: [], consentimentoImagens: false };
+  /** A pergunta do restrito em curso: duas leituras paralelas (ler e ver a figura) esperam o mesmo cartão. */
+  private restritoPendente: Promise<boolean> | null = null;
 
   constructor(private readonly o: OpcoesMotor) {}
 
@@ -112,7 +117,9 @@ export class Motor {
     this.historico = [];
     this.usoTotal = { entrada: 0, saida: 0, custo: 0 };
     this.estado.consentimentoRestrito = null;
+    this.restritoPendente = null;
     this.estado.anexos = [];
+    this.estado.consentimentoImagens = false;
   }
 
   /**
@@ -124,9 +131,24 @@ export class Motor {
     this.historico.push({ role: "user", content: `[sistema] ${texto}` });
   }
 
-  restaurar(historico: Mensagem[], uso?: Uso): void {
+  /**
+   * Retoma um histórico. O gasto NÃO vem junto: o motor informa só o que ele
+   * mesmo gastou, desde que foi criado, e quem soma a conversa inteira é o
+   * painel (`ContadorDeUso`). Recomeçar daqui do gasto antigo o contaria duas vezes.
+   */
+  restaurar(historico: Mensagem[]): void {
     this.historico = historico;
-    if (uso) this.usoTotal = uso;
+  }
+
+  /** Acumula o gasto de uma chamada e informa o total deste motor. */
+  private somarUso(u: Uso): void {
+    this.usoTotal = {
+      entrada: this.usoTotal.entrada + u.entrada,
+      saida: this.usoTotal.saida + u.saida,
+      custo: this.usoTotal.custo + u.custo,
+      cache: (this.usoTotal.cache ?? 0) + (u.cache ?? 0),
+    };
+    this.o.ui.uso(this.usoTotal);
   }
 
   parar(): void {
@@ -155,15 +177,7 @@ export class Motor {
           sinal,
           (d) => this.o.ui.texto(d),
         );
-        if (resposta.uso) {
-          this.usoTotal = {
-            entrada: this.usoTotal.entrada + resposta.uso.entrada,
-            saida: this.usoTotal.saida + resposta.uso.saida,
-            custo: this.usoTotal.custo + resposta.uso.custo,
-            cache: (this.usoTotal.cache ?? 0) + (resposta.uso.cache ?? 0),
-          };
-          this.o.ui.uso(this.usoTotal);
-        }
+        if (resposta.uso) this.somarUso(resposta.uso);
         this.historico.push({ role: "assistant", content: resposta.texto || null, ...(resposta.chamadas.length ? { tool_calls: resposta.chamadas } : {}) });
         if (!resposta.chamadas.length) {
           if (resposta.fim === "length") this.o.ui.aviso("A resposta foi cortada pelo limite do modelo.");
@@ -193,7 +207,7 @@ export class Motor {
     let t = typeof valor === "string" ? valor : JSON.stringify(valor);
     t = this.o.privacidade.anonimizar(t ?? "");
     const limite = this.o.limiteResultado ?? 12_000;
-    if (t.length > limite) t = `${t.slice(0, limite)}\n[... resultado cortado: ${t.length - limite} caracteres omitidos. Pe\u00E7a um trecho menor ou use os par\u00E2metros de pagina\u00E7\u00E3o da ferramenta.]`;
+    if (t.length > limite) t = `${cortarSemPartir(t, limite)}\n[... resultado cortado: ${t.length - limite} caracteres omitidos. Pe\u00E7a um trecho menor ou use os par\u00E2metros de pagina\u00E7\u00E3o da ferramenta.]`;
     try {
       for (const f of finais) t = f(t);
     } catch {
@@ -208,16 +222,23 @@ export class Motor {
       sei: <T>(op: string, args: Record<string, unknown> = {}) => this.o.sei(op, args, sinal) as Promise<T>,
       estado: this.estado,
       consentirRestrito: async (detalhe) => {
-        if (this.estado.consentimentoRestrito === null) this.estado.consentimentoRestrito = await this.o.ui.consentir("restrito", detalhe);
-        return this.estado.consentimentoRestrito;
+        if (this.estado.consentimentoRestrito !== null) return this.estado.consentimentoRestrito;
+        const pendente = (this.restritoPendente ??= this.o.ui.consentir("restrito", detalhe).finally(() => {
+          if (this.restritoPendente === pendente) this.restritoPendente = null;
+        }));
+        const r = await pendente;
+        this.estado.consentimentoRestrito = r;
+        return r;
       },
       consentirConector: (detalhe) => this.o.ui.consentir("conector", detalhe),
+      consentirImagem: (img, o) => consentirImagemNaConversa(this.estado, this.o.ui, img, { ...o, sinal }),
       nonce: this.nonce,
       registrarAchados: (documento, achados) => this.o.ui.integridade?.(documento, achados),
       anonimizar: (texto) => this.o.privacidade.anonimizar(texto),
       pessoasVistas: (nomes) => this.o.privacidade.registrarPessoas(nomes),
       ui: this.o.ui,
       ...(this.o.delegar ? { delegar: this.o.delegar } : {}),
+      ...(this.o.imagens ? { imagens: this.o.imagens } : {}),
       ...(this.o.lembrar ? { lembrar: this.o.lembrar } : {}),
       ...extra,
     };
@@ -436,10 +457,10 @@ export class Motor {
     if (corte < 2) return;
     const antigas = this.historico.slice(0, corte);
     const resumoAnterior = antigas.find((m) => typeof m.content === "string" && m.content.startsWith(MARCA_RESUMO));
-    const texto = antigas
-      .map((m) => `${m.role}: ${typeof m.content === "string" ? m.content.slice(0, 4000) : "(chamada de ferramenta)"}`)
-      .join("\n")
-      .slice(-120_000);
+    const texto = finalSemPartir(
+      antigas.map((m) => `${m.role}: ${typeof m.content === "string" ? cortarSemPartir(m.content, 4000) : "(chamada de ferramenta)"}`).join("\n"),
+      120_000,
+    );
     try {
       const r = await this.o.provedor.conversar(
         {
@@ -456,6 +477,8 @@ export class Motor {
         sinal,
         () => undefined,
       );
+      // A chamada do resumo também é paga: entra no gasto da conversa.
+      if (r.uso) this.somarUso(r.uso);
       if (!r.texto.trim()) return;
       this.historico = [{ role: "user", content: `${MARCA_RESUMO}\n${r.texto.trim()}` }, ...this.historico.slice(corte)];
       this.o.ui.aviso("A conversa ficou longa: resumi o come\u00E7o para caber no contexto. O que foi feito e decidido continua valendo.");
@@ -473,17 +496,39 @@ export class Motor {
       const m = copia[i];
       if (m.role === "tool" && m.content.length > 400) {
         total -= m.content.length - 120;
-        copia[i] = { ...m, content: `[resultado antigo omitido para caber no contexto: ${m.content.slice(0, 100)}...]` };
+        copia[i] = { ...m, content: `[resultado antigo omitido para caber no contexto: ${cortarSemPartir(m.content, 100)}...]` };
       }
     }
     return copia;
   }
 }
 
+const ehMetadeAlta = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
+const ehMetadeBaixa = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
+
+/**
+ * Os primeiros `n` caracteres (unidades UTF-16) sem partir um par substituto
+ * (emoji e outros fora do plano básico): se o corte cairia entre as duas
+ * metades, cai antes da primeira. Uma metade solta vira `\ud83d` no
+ * `JSON.stringify` e o servidor pode recusar o pedido inteiro — e o histórico
+ * vai de novo em todo pedido.
+ */
+export function cortarSemPartir(t: string, n: number): string {
+  if (t.length <= n) return t;
+  return t.slice(0, n > 0 && ehMetadeAlta(t.charCodeAt(n - 1)) ? n - 1 : Math.max(0, n));
+}
+
+/** Os últimos `n` caracteres, sem começar pela segunda metade de um par substituto. */
+export function finalSemPartir(t: string, n: number): string {
+  if (t.length <= n) return t;
+  const inicio = t.length - Math.max(0, n);
+  return t.slice(ehMetadeBaixa(t.charCodeAt(inicio)) ? inicio + 1 : inicio);
+}
+
 /** Erro → objeto curto que o modelo entende (código + mensagem + dica). */
 export function erroParaModelo(e: unknown): { erro: string; codigo?: string; detalhe?: string } {
   const x = e as { codigo?: string; message?: string; detalhe?: string };
-  return { erro: x?.message ?? String(e), ...(x?.codigo ? { codigo: x.codigo } : {}), ...(x?.detalhe ? { detalhe: x.detalhe.slice(0, 800) } : {}) };
+  return { erro: x?.message ?? String(e), ...(x?.codigo ? { codigo: x.codigo } : {}), ...(x?.detalhe ? { detalhe: cortarSemPartir(x.detalhe, 800) } : {}) };
 }
 
 /** `"$2.dados.numero"` → valor; `"Despacho {$1.numero}"` → interpolação. Índices 1-based. */
@@ -506,3 +551,38 @@ export function resolverReferencias<T>(valor: T, resultados: unknown[]): T {
 }
 
 export type { PreviaItem };
+
+/**
+ * A figura pode ir ao serviço de IA? "todas" vale para as próximas da
+ * conversa, menos as de documento restrito, que perguntam sempre. Sem cartão
+ * no painel, a resposta é não.
+ */
+/**
+ * Um cartão de imagem por vez em cada conversa: o modelo pode pedir duas
+ * figuras na mesma rodada, e o "todas" do primeiro cartão tem de valer para
+ * o segundo, que senão já estaria na tela esperando outra resposta.
+ */
+const filaDeImagens = new WeakMap<EstadoConversa, Promise<unknown>>();
+
+/** "nao" quando o usuário clica em Parar: o cartão aberto não segura a rodada nem a fila. */
+function aoParar(sinal: AbortSignal): Promise<"nao"> {
+  return new Promise((resolver) => (sinal.aborted ? resolver("nao") : sinal.addEventListener("abort", () => resolver("nao"), { once: true })));
+}
+
+export function consentirImagemNaConversa(
+  estado: EstadoConversa,
+  ui: Pick<InterfaceMotor, "consentirImagem">,
+  img: ImagemPronta,
+  o: { restrito: boolean; sinal?: AbortSignal },
+): Promise<boolean> {
+  const vez = (filaDeImagens.get(estado) ?? Promise.resolve()).then(async () => {
+    if (o.sinal?.aborted) return false;
+    if (estado.consentimentoImagens && !o.restrito) return true;
+    const pedido = ui.consentirImagem?.(img, o) ?? Promise.resolve("nao" as const);
+    const r = await (o.sinal ? Promise.race([pedido, aoParar(o.sinal)]) : pedido);
+    if (r === "todas" && !o.restrito) estado.consentimentoImagens = true;
+    return r !== "nao";
+  });
+  filaDeImagens.set(estado, vez.catch(() => undefined));
+  return vez;
+}

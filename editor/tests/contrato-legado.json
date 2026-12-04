@@ -1,0 +1,279 @@
+{
+  "ghs-unlock": {
+    "exportados": ["SeiProGhs"],
+    "necessarios": ["SeiProGhs"]
+  },
+  "page-break": {
+    "exportados": ["getPageBreak"],
+    "necessarios": ["getPageBreak"]
+  },
+  "session-break": {
+    "exportados": ["getSessionBreak"],
+    "necessarios": ["getSessionBreak"]
+  },
+  "checkbox": {
+    "exportados": ["getInsertCheckboxButtom"],
+    "necessarios": ["getInsertCheckboxButtom"]
+  },
+  "cap-letter": {
+    "exportados": ["convertFirstLetter"],
+    "necessarios": ["convertFirstLetter"]
+  },
+  "align": {
+    "exportados": ["closeAlignText", "openAlignText", "setAlignText"],
+    "necessarios": ["closeAlignText", "openAlignText", "setAlignText"]
+  },
+  "font-size": {
+    "exportados": ["changeFontSize"],
+    "necessarios": ["changeFontSize"]
+  },
+  "style-editor": {
+    "exportados": ["getBoxStyleEditor", "updateStyleEditor"],
+    "necessarios": ["getBoxStyleEditor"]
+  },
+  "quick-table": {
+    "exportados": ["getQuickTable", "hideQuickTable", "quickTableClick", "quickTableOver"],
+    "necessarios": ["getQuickTable", "hideQuickTable"]
+  },
+  "folha-papel": {
+    "exportados": ["aplicarFolhaEditorPro", "getPaperViewButtom", "initFolhaEditorPro"],
+    "necessarios": ["getPaperViewButtom", "initFolhaEditorPro"]
+  },
+  "tiny-url": {
+    "exportados": ["getTinyUrl"],
+    "necessarios": ["getTinyUrl"]
+  },
+  "latex": {
+    "exportados": ["getDialogLatex", "openDialogLatex", "updatePreviewLatex"],
+    "necessarios": ["openDialogLatex"]
+  },
+  "copy-style": {
+    "exportados": ["setCopyStyle", "actionCopyStyle", "getCopyStyle", "applyCopyStyle", "removeCopyStyle", "menuCopyStyle"],
+    "necessarios": ["setCopyStyle", "applyCopyStyle", "removeCopyStyle", "menuCopyStyle"]
+  },
+  "link-pro": {
+    "exportados": [
+      "openLinkPro",
+      "removeLinkPro",
+      "copyLinkPro",
+      "editLinkPro",
+      "getDialogLinkPro",
+      "openDialogLinkPro",
+      "hideLinkTips",
+      "showLinkTips"
+    ],
+    "necessarios": ["getDialogLinkPro", "hideLinkTips", "showLinkTips"]
+  },
+  "table-styles": {
+    "exportados": [
+      "getSyleSelectedTable",
+      "changeColorTable",
+      "getDialogSyleTable",
+      "buildHtmlSyleTable",
+      "openDialogSyleTable",
+      "getSyleTable",
+      "setSyleTable"
+    ],
+    "necessarios": ["getSyleSelectedTable", "getDialogSyleTable", "openDialogSyleTable"]
+  },
+  "sumario": {
+    "exportados": [
+      "getSumarioDocumento",
+      "getListStylesDocumento",
+      "updateSelectDialog",
+      "getDialogSumarioDocumento",
+      "getDialogSumarioDocumento_",
+      "insertSumarioDocumento"
+    ],
+    "necessarios": ["getSumarioDocumento"]
+  },
+  "ref-interna": {
+    "exportados": ["getRefInterna", "updateRefsInternas", "getNiveisParagrafos"],
+    "necessarios": ["getRefInterna"]
+  },
+  "nota-rodape": {
+    "exportados": [
+      "getNotaRodape",
+      "getDialogNotaRodape",
+      "openDialogNotaRodape",
+      "removeNtRodape",
+      "updateNrABNT",
+      "insertNtRodape",
+      "updateNtRodape",
+      "reorderNtRodape"
+    ],
+    "necessarios": ["getNotaRodape", "getDialogNotaRodape"]
+  },
+  "qr-code": {
+    "exportados": [
+      "getQrCode",
+      "getDialogQrCode",
+      "openDialogQrCode",
+      "buildHtmlQrCodeLab",
+      "resetOptionsQR",
+      "toggleOptionsQR",
+      "tipQrCodeUrl",
+      "setInputTinyUrl",
+      "convertTinyURL",
+      "updateQrCode",
+      "setQrCode"
+    ],
+    "necessarios": ["getQrCode", "getDialogQrCode"]
+  },
+  "legis": {
+    "exportados": [
+      "resolverNormasLegisPro",
+      "sendLegisSEI",
+      "insertLegisSEI",
+      "getLegisSEI",
+      "getSearchLegisMore",
+      "getSearchLegis",
+      "getDialogLegisSEI"
+    ],
+    "necessarios": ["resolverNormasLegisPro", "getLegisSEI", "getDialogLegisSEI"]
+  },
+  "dados-processo": {
+    "exportados": [
+      "getDadosEditor",
+      "getDialogDadosEditor",
+      "getDialogDadosEditor_htmlListTag",
+      "insertDadosEditor",
+      "removeDynamicField",
+      "editDynamicField",
+      "newDynamicField",
+      "updateDynamicField"
+    ],
+    "necessarios": ["getDadosEditor", "getDialogDadosEditor"]
+  },
+  "importar-doc": {
+    "exportados": [
+      "importDocPro",
+      "getGoogleDocs",
+      "getGoogleSheets",
+      "importGoogleByUrl",
+      "handleFileImport",
+      "converterDocxParaHtml",
+      "loadFileImportHTML",
+      "loadFileImportEditor",
+      "wordToSEI"
+    ],
+    "necessarios": ["importDocPro"]
+  },
+  "citacao": {
+    "exportados": ["getCitacaoDocumento", "getDialogCitacaoDocumento", "insertCitacaoDocumento"],
+    "necessarios": ["getCitacaoDocumento"]
+  },
+  "image-quality": {
+    "exportados": ["openDialogBatchImgQuality", "getDialogBatchImgQuality"],
+    "necessarios": ["openDialogBatchImgQuality", "getDialogBatchImgQuality"]
+  },
+  "processo-publico": {
+    "exportados": [
+      "getCheckerProcessoPublicoPro",
+      "openDialogProcessoPublicoPro",
+      "getDadosIframeProcessoPublicoPro",
+      "checkDadosIframeProcessoPublicoPro",
+      "loadListaProcessoPublicoPro",
+      "getListaProcessoPublicoPro",
+      "getLinksProcessoPublicoPro"
+    ],
+    "necessarios": ["openDialogProcessoPublicoPro"]
+  },
+  "ditado": {
+    "exportados": ["instanceDitadoPro", "getBoxDitado", "getBoxCtrDitado", "getDialogDitado", "initDitadoPro"],
+    "necessarios": ["instanceDitadoPro", "getBoxDitado", "getBoxCtrDitado", "getDialogDitado"]
+  },
+  "image-editor": {
+    "exportados": ["imgEditor", "openImageEditorPro", "initDialogImageEditorPro", "getDialogImageEditorPro", "menuImagemCK5Pro"],
+    "necessarios": ["imgEditor", "openImageEditorPro", "initDialogImageEditorPro", "menuImagemCK5Pro"]
+  },
+  "sigilo": {
+    "exportados": [
+      "getMarkSigilo",
+      "getTarjaSigilo",
+      "getBoxSigilo",
+      "getDialogSigilo",
+      "openDialogSigilo",
+      "actionsMarkSigilo",
+      "registrarSaidaSigiloCK4Pro",
+      "registrarSaidaSigiloCK5Pro",
+      "rodapeSigiloMark",
+      "htmlTabSigiloResult"
+    ],
+    "necessarios": ["getMarkSigilo", "getTarjaSigilo", "getBoxSigilo", "getDialogSigilo", "actionsMarkSigilo", "registrarSaidaSigiloCK4Pro"]
+  },
+  "link-sei-lote": { "exportados": ["converterNumerosSeiEmLotePro"], "necessarios": ["converterNumerosSeiEmLotePro"] },
+  "review": {
+    "exportados": [
+      "setStyleReview",
+      "showReviewTips",
+      "hideReviewTips",
+      "scroolToReview",
+      "getHtmlReviewDisplayPro",
+      "addCommentReviewPro",
+      "removeReviewPro",
+      "setRemoveReviewPro",
+      "getBoxCtrReview",
+      "getDialogReview",
+      "contentDialogReview",
+      "getBoxReview",
+      "initStyleReview",
+      "loadedStyleReview",
+      "getStyleReview",
+      "__seiProReviewCK5Warned"
+    ],
+    "necessarios": ["showReviewTips", "hideReviewTips", "getBoxCtrReview", "getDialogReview", "getBoxReview"]
+  },
+  "image-base64": {
+    "exportados": ["initDialogUploadImgBase64", "getDialogUploadImgBase64", "openDialogUploadImgBase64"],
+    "necessarios": ["initDialogUploadImgBase64", "openDialogUploadImgBase64"]
+  },
+  "image-background": {
+    "exportados": [
+      "pageImageBackground",
+      "getDialogPageImageBackground",
+      "openDialogPageImageBackground",
+      "getImagemBgOnEditor",
+      "resetOptionsImgBg",
+      "getPreviewImagePageBackground",
+      "getImagePageBackground",
+      "loadImagePageBackground",
+      "templateImagePageBackground",
+      "normalizeImgBgAncora"
+    ],
+    "necessarios": ["pageImageBackground", "getDialogPageImageBackground"]
+  },
+  "minuta-watermark": {
+    "exportados": ["insertMinutaWatermark", "getMinutaWatermark", "insertAutomaticMinutaWatermark"],
+    "necessarios": ["getMinutaWatermark", "insertAutomaticMinutaWatermark"]
+  },
+  "context-menu": { "exportados": ["menuBlockEdition", "tableSorterPro", "initContextMenuPro"], "necessarios": ["initContextMenuPro"] },
+  "auto-cleanup": {
+    "exportados": [
+      "ATRIBUTOS_LIXO_PRO",
+      "PREFIXOS_ATRIBUTO_LIXO_PRO",
+      "PREFIXOS_CLASSE_LIXO_PRO",
+      "ATRIBUTOS_PRESERVADOS_CK4_PRO",
+      "precisaLimparEditorPro",
+      "rgbParaHexPro",
+      "limparRaizEditorPro",
+      "limparHtmlEditorPro",
+      "limparEditorPro",
+      "registrarLimpezaAutomaticaPro"
+    ],
+    "necessarios": ["registrarLimpezaAutomaticaPro"]
+  },
+  "escrita-interativa": { "exportados": ["SeiProEscritaInterativa"], "necessarios": ["SeiProEscritaInterativa"] },
+  "styles-frequentes": {
+    "exportados": ["SeiProEstilosFrequentes", "initStylesFrequentesPro"],
+    "necessarios": []
+  },
+  "mini-toolbar": {
+    "exportados": ["SeiProMiniToolbar", "initMiniToolbarPro"],
+    "necessarios": []
+  },
+  "icones-pro": {
+    "exportados": [],
+    "necessarios": []
+  }
+}

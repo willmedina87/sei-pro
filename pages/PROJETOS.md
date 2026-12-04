@@ -77,6 +77,10 @@ O **Filtro** mostra só o que interessa: atrasadas, em andamento, que vencem nes
 dias, só as minhas, e por responsável, por fase ou por etiqueta. A vista **Lista** mostra as etapas
 numa tabela.
 
+### Altura da lista
+
+Na vista **Lista** do painel embutido, tanto a das etapas de um projeto quanto a dos projetos da aba Todos (520 px por padrão, com o cabeçalho fixo; a mesma escolha vale para as duas). A área tem altura limitada e rola por dentro. Na linha horizontal logo abaixo dela, **arraste para cima ou para baixo** para deixar a área mais baixa ou mais alta (ou use as setas do teclado com a linha em foco: 24 px por vez, 96 px com Shift; **Home** vai à altura mínima). **Dê um duplo clique** na linha (ou Enter, ou **End**) para ajustar a altura ao conteúdo, sem rolagem interna; outro duplo clique volta à altura limitada. O Gantt não tem essa linha: ele tem a própria rolagem. A escolha fica guardada neste navegador, em cada painel.
+
 ### No painel lateral
 
 A aba **Projetos** do painel lateral é feita para o espaço estreito:
@@ -188,9 +192,9 @@ recarregue a página do SEI. Para mudar a posição do painel ou escondê-lo, us
   unidade" e "Só eu"). Projetos concluídos podem ser **arquivados** (no menu do projeto) e voltam por
   **Projetos arquivados**, no menu de ajustes.
 
-### Ferramenta antiga (descontinuada)
+### Ferramenta antiga (descontinuada e removida)
 
-Antes da versão 2.7, os projetos usavam uma planilha do Google como base de dados. Essa ferramenta foi descontinuada, porque dependia de uma API do Google que foi desativada. As páginas abaixo ficam só como registro: [Base de dados no Google Spreadsheets](../pages/BASEDADOS.md), [Conectar ao Google Spreadsheets](../pages/SEISHEETS.md), [Compartilhar projetos](../pages/PROJETOSSHARE.md), [Carregar chaves de outro usuário](../pages/PROJETOSIMPORT.md) e [Criar e editar projetos](../pages/PROJETOSEDIT.md).
+Antes da versão 2.7, os projetos usavam uma planilha do Google como base de dados. Essa ferramenta foi descontinuada, porque dependia de uma API do Google que foi desativada, e foi removida do SEI Pro na versão 3.9.5.
 
 ## Próximo item
 

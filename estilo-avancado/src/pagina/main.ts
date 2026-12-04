@@ -4,28 +4,31 @@
  * e acompanha mudanças (opções, esquema do sistema) sem recarregar a página.
  */
 
+import { aguardarDecisaoModulo } from "@comum/pagina/moduloSei";
+import { definirFundoEscuro } from "@comum/tema/adaptar";
 import { CHAVE_TEMA, type ConfigTema, esquemaResolvido, normalizarConfig } from "@comum/tema/config";
+import { superficiesDoFundo } from "@comum/tema/tokens";
 import baseCss from "../../estatico/base.css";
 import cascaCss from "../../estatico/casca.css";
 import controlesCss from "../../estatico/controles.css";
-import editorCss from "../../estatico/editor.css";
-import { gerarCssIcones, gerarCssIconesEditor, gerarCssMenuPro } from "../icones/css";
+import { cssDosIcones } from "../icones/css";
 import { gravarTema } from "../opcoes/gravar";
 import { aplicarTema } from "./aplicar";
 import { gravarCache, lerCache } from "./cache";
 import { iniciarDicas } from "./dicas";
 import { iniciarRemapeamento } from "./documentos";
 import { iniciarAgrupamentoBarraEditor } from "./editor";
+import { sincronizarEditorComEstilo } from "./editorSincronia";
 import { iniciarBotaoLargura, iniciarLarguraDoPapel } from "./largura";
 import { abrirModalAparencia } from "./modal";
 import { iniciarNavbarCompacta } from "./navbar";
 import { ativarNovoControleNaAba } from "./novoControle";
 import { iniciarRespiro } from "./respiro";
 
-const iconesCss = `${gerarCssIcones()}\n${gerarCssMenuPro()}\n${gerarCssIconesEditor()}`;
 const global = window as unknown as { __seiProEstilo2?: boolean };
 
-if (!global.__seiProEstilo2) {
+function iniciar(): void {
+  if (global.__seiProEstilo2) return;
   global.__seiProEstilo2 = true;
 
   // Marca que o Estilo Avancado existe neste pacote: o interruptor e a paleta da barra do SEI (sei-pro-all.js)
@@ -60,9 +63,13 @@ if (!global.__seiProEstilo2) {
 
   const reaplicar = () => {
     if (!cfg) return;
+    sincronizarEditorComEstilo(localStorage, cfg.ativo);
     sincronizarInterruptor();
     const sistemaEscuro = consulta?.matches ?? false;
-    aplicarTema(document, cfg, sistemaEscuro, `${baseCss}\n${cascaCss}\n${controlesCss}\n${editorCss}\n${iconesCss}`);
+    // O remapeamento dos documentos no escuro usa o tom de fundo escolhido; os ícones seguem o conjunto escolhido.
+    const supEscuro = superficiesDoFundo("escuro", cfg.fundoEscuro);
+    definirFundoEscuro(supEscuro["--spro-fundo"]!, supEscuro["--spro-texto"]!);
+    aplicarTema(document, cfg, sistemaEscuro, `${baseCss}\n${cascaCss}\n${controlesCss}\n${cssDosIcones(cfg.icones)}`);
     // O documento de leitura ganha o visual de papel sobre uma tela cinza (o CSS fica em controles.css).
     if (ehDocumentoDeLeitura && cfg.ativo) document.documentElement.setAttribute("data-spro-papel", "");
     else document.documentElement.removeAttribute("data-spro-papel");
@@ -132,6 +139,18 @@ if (!global.__seiProEstilo2) {
   cfg = lerCache(localStorage);
   reaplicar();
 
+  // Em alguns carregamentos de quadro (ex.: Enviar Processo dentro da tela do processo), a
+  // marca do tema (data-spro-tema-ativo / data-spro-tema) sumia do <html> e o quadro ficava sem o Estilo Avançado,
+  // com a folha ainda na página. Se a marca sumir com o tema ligado, ela volta na hora. Observa só esses dois atributos
+  // do <html> (barato, sem laço: reaplicar devolve a marca e o disparo seguinte já a encontra); um <html> recriado por
+  // document.open/write não é coberto.
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    new MutationObserver(() => {
+      const raiz = document.documentElement;
+      if (cfg?.ativo && raiz && !raiz.hasAttribute("data-spro-tema-ativo")) reaplicar();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-spro-tema-ativo", "data-spro-tema"] });
+  }
+
   consulta?.addEventListener("change", reaplicar);
 
   let primeiraLeitura = true;
@@ -169,3 +188,8 @@ if (!global.__seiProEstilo2) {
     if (area === "sync" && mudancas[CHAVE_TEMA]) receber(mudancas[CHAVE_TEMA].newValue);
   });
 }
+
+// Com o modulo SEI Pro na pagina, a extensao cede (a decisao sai no 1o filho do <head>, antes da primeira pintura).
+void aguardarDecisaoModulo(document, window).then((ceder) => {
+  if (!ceder) iniciar();
+});

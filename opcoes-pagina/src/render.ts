@@ -17,14 +17,17 @@ export interface Contexto {
   lab: boolean;
   /** ANTAQ Pro e ANTT Pro escondem as linhas visivelEm "fora-antaq". */
   foraAntaq: boolean;
+  /** O manifesto pede "idle" como opcional: sem ela, as linhas visivelEm "com-idle" (aviso de atribuicao) nao funcionariam. */
+  idle: boolean;
   homepage: string;
 }
 
-export function contextoDoManifesto(m: { short_name?: string; homepage_url?: string }): Contexto {
+export function contextoDoManifesto(m: { short_name?: string; homepage_url?: string; optional_permissions?: string[] }): Contexto {
   const nome = m.short_name ?? "";
   return {
     lab: nome === "SEI Pro Lab",
     foraAntaq: nome !== "ANTAQ Pro" && nome !== "ANTT Pro",
+    idle: (m.optional_permissions ?? []).includes("idle"),
     homepage: m.homepage_url || "https://seipro.app",
   };
 }
@@ -44,6 +47,31 @@ function controle(o: Opcao): HTMLElement {
       base,
       ...(o.escolhas ?? []).map((e) => h("option", { value: e.valor, selected: e.valor === o.padrao && e.valor !== "" }, e.rotulo)),
     );
+  if (o.tipo === "identificar") {
+    // O valor fica no input oculto, que e o controle do contrato; o resto (campo, botao, o que esta escolhido) e
+    // tela, ligada por config.ts.
+    const processo = o.identificar?.alvo === "processo";
+    const dica = processo ? "Número de um processo desse tipo" : "Nº SEI de um documento desse tipo";
+    return h(
+      "div",
+      { class: "identificar", role: "group", "aria-label": o.rotulo },
+      h("input", {
+        ...base,
+        type: "hidden",
+        value: String(o.padrao ?? ""),
+        "data-alvo": processo ? "processo" : "documento",
+        "data-multiplo": o.identificar?.multiplo ? "1" : "0",
+      }),
+      h(
+        "div",
+        { class: "identificar-linha" },
+        h("input", { type: "text", class: "identificar-numero", autocomplete: "off", placeholder: dica, "aria-label": dica, maxlength: "60" }),
+        h("button", { type: "button", class: "identificar-botao" }, "Identificar tipo"),
+      ),
+      h("div", { class: "identificar-resultado" }),
+      h("small", { class: "identificar-status", role: "status", "aria-live": "polite" }),
+    );
+  }
   if (o.tipo === "numero")
     return h("input", {
       ...base,
@@ -63,7 +91,11 @@ function controle(o: Opcao): HTMLElement {
 }
 
 export function montarLinha(o: Opcao, ctx: Contexto): HTMLElement {
-  const escondida = o.oculta === true || (o.visivelEm === "lab" && !ctx.lab) || (o.visivelEm === "fora-antaq" && !ctx.foraAntaq);
+  const escondida =
+    o.oculta === true ||
+    (o.visivelEm === "lab" && !ctx.lab) ||
+    (o.visivelEm === "fora-antaq" && !ctx.foraAntaq) ||
+    (o.visivelEm === "com-idle" && !ctx.idle);
   const depende = o.dependencias?.map((d) => `${d.de}:${d.quando ? 1 : 0}:${d.limparAoEsconder ? 1 : 0}`).join(",");
   return h(
     "div",

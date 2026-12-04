@@ -7,7 +7,7 @@
 
 import { type Area, areaMemoria } from "@comum/armazenamento/area";
 import { OP_RESTAURADO } from "@comum/ui/modalIframe";
-import { resultadoComoCsv } from "@comum/ui/tabelaResultado";
+import { resultadoComoCsv, resultadoComoTexto } from "@comum/ui/tabelaResultado";
 import { fecharJanela, tratadoresDoApp } from "@dl/app/app";
 import { ROTULO_COLUNA_NOME } from "@dl/app/cruzamento";
 import { ExecucaoDocumentos, MENSAGEM_EM_VOO, resumoDoLote, TelaExecucao } from "@dl/app/execucao";
@@ -184,9 +184,15 @@ export async function verificarAppResultado(): Promise<void> {
       return col ? (linhas[k]?.campos[col.chave] ?? "") : "?";
     };
     igual(
-      "processo de destino (tela) em todas",
-      [0, 1, 4].map((k) => c(k, "processo_destino")),
+      "processo de destino (tela) na criada, na com erro e na incerta",
+      [0, 1, 2].map((k) => c(k, "processo_destino")),
       [PROTOCOLO, PROTOCOLO, PROTOCOLO],
+    );
+    // A ajuda: processo_destino é "o processo em que o documento foi criado". Fora e pendente não criaram nada.
+    igual(
+      "processo de destino vazio na de fora e na pendente",
+      [3, 4].map((k) => c(k, "processo_destino")),
+      ["", ""],
     );
     igual("nome do documento gerado (tipo + nome na árvore, como o legado)", c(0, "nome_documento_gerado"), "Ofício Ana");
     igual("número SEI gerado", c(0, "numero_sei_gerado"), "0001");
@@ -217,17 +223,50 @@ export async function verificarAppResultado(): Promise<void> {
     const l = lote(cc, [{ nome: "Ana", cargo: "", proc: P1 }], [criada(1)]);
     const col = colunasDoResultado(l).find((x) => x.titulo === "processo_destino")?.chave ?? "";
     igual("coluna: o número da linha", linhasDoResultado(l)[0]?.campos[col], P1);
+    const lf = lote(
+      cc,
+      [
+        { nome: "Ana", cargo: "", proc: P1 },
+        { nome: "Bia", cargo: "", proc: P2 },
+        { nome: "Caio", cargo: "", proc: P3 },
+        { nome: "Duda", cargo: "", proc: P3 },
+      ],
+      [criada(1), { situacao: "fora", erro: "Não aberto na unidade" }, { situacao: "pendente" }, { situacao: "erro", erro: "Falha" }],
+    );
+    const linhasF = linhasDoResultado(lf);
+    igual(
+      "coluna: de fora e pendente sem processo_destino; criada e erro com",
+      linhasF.map((x) => x.campos[col]),
+      [P1, "", "", P3],
+    );
+    const csvF = resultadoComoCsv(linhasF, colunasDoResultado(lf));
+    const linhaFora = csvF.split("\r\n")[2] ?? "";
+    checar("CSV: a de fora não leva o processo em processo_destino", linhaFora.startsWith(`Fora;Bia;;${P2};;`), linhaFora);
+    const tsvF = resultadoComoTexto(linhasF, colunasDoResultado(lf)).split("\n")[2] ?? "";
+    igual("cópia: a de fora sem processo_destino (a coluna da planilha fica)", tsvF.split("\t").slice(0, 5), ["Fora", "Bia", "", P2, ""]);
     const cn = config({ destino: { tipo: "novo-processo", idTipoProcesso: "100", especificacao: "x" } });
-    const n = lote(cn, registros(2), [
+    const LINKP = `https://${HOST}/sei/controlador.php?acao=procedimento_trabalhar&id_procedimento=77`;
+    const n = lote(cn, registros(6), [
       { ...criada(1), processo: "PN1" },
       { situacao: "erro", erro: "Falha", processo: "PN2" },
+      { situacao: "pendente", processo: "PN3" },
+      { situacao: "pendente", linkProcesso: LINKP },
+      { situacao: "pendente" },
+      { situacao: "fora", erro: "Nome na árvore vazio" },
     ]);
     const coln = colunasDoResultado(n).find((x) => x.titulo === "processo_destino")?.chave ?? "";
+    const linhasN = linhasDoResultado(n);
     igual(
-      "novo processo: o criado pela linha (mesmo com o documento falho)",
-      linhasDoResultado(n).map((x) => x.campos[coln]),
-      ["PN1", "PN2"],
+      "novo processo: o processo criado aparece (criada, erro e pendente com processo); sem processo, vazio",
+      linhasN.map((x) => x.campos[coln]),
+      ["PN1", "PN2", "PN3", LINKP, "", ""],
     );
+    const csvN = resultadoComoCsv(linhasN, colunasDoResultado(n)).split("\r\n");
+    checar("CSV: a pendente com processo criado leva o número", (csvN[3] ?? "").startsWith("Pendente;Pessoa 3;Cargo 3;PN3;"), csvN[3]);
+    checar("CSV: a pendente sem processo fica vazia", (csvN[5] ?? "").startsWith("Pendente;Pessoa 5;Cargo 5;;"), csvN[5]);
+    const tsvN = resultadoComoTexto(linhasN, colunasDoResultado(n)).split("\n");
+    igual("cópia: a pendente com processo criado leva o número", tsvN[3]?.split("\t")[3], "PN3");
+    igual("cópia: a de fora sem processo fica vazia", tsvN[6]?.split("\t")[3], "");
   }
 
   secao("execução: linha de novo processo que já tem o processo pula o criarProcesso");
@@ -278,6 +317,30 @@ export async function verificarAppResultado(): Promise<void> {
     const tds = [...m.raiz.querySelectorAll(".dl-resultado tbody tr td:first-child")].map((td) => td.textContent);
     igual("situação em texto na tabela", tds, ["Criada", "Erro"]);
     checar("link clicável na tabela", !!m.raiz.querySelector('.dl-resultado a[href*="id_documento=901"]'));
+    // Tabela compacta: o link do documento mostra o número SEI (o endereço inteiro no title); CSV e cópia levam o link.
+    const linkDoc = m.raiz.querySelector<HTMLAnchorElement>('.dl-resultado table a[href*="id_documento=901"]');
+    igual("link do documento: o texto é o número SEI", linkDoc?.textContent, "0001");
+    checar(
+      "link do documento: o endereço inteiro no title",
+      (linkDoc?.getAttribute("title") ?? "").includes("id_documento=901"),
+      linkDoc?.outerHTML,
+    );
+    const primeira = [...(m.raiz.querySelector(".dl-resultado tbody tr")?.children ?? [])];
+    const semQuebra = (titulo: string) => {
+      const k = [...m.raiz.querySelectorAll(".dl-resultado thead th")].findIndex((x) => x.textContent === titulo);
+      return primeira[k]?.classList.contains("dl-sem-quebra") === true;
+    };
+    checar(
+      "processo, número SEI e link curto não quebram linha",
+      semQuebra("processo_destino") && semQuebra("numero_sei_gerado") && semQuebra("link_documento_gerado"),
+      m.raiz.querySelector(".dl-resultado tbody tr")?.outerHTML,
+    );
+    checar("valor curto sem espaço da planilha (=cmd()) também não quebra", semQuebra("cargo"));
+    checar("texto livre (nome_documento_gerado, com espaço) quebra", !semQuebra("nome_documento_gerado"));
+    checar("janela larga no resultado", m.raiz.classList.contains("dl-largo"));
+    // O título longo (nome_documento_gerado) pode quebrar depois do "_" (<wbr>), sem mudar o texto.
+    const th = [...m.raiz.querySelectorAll(".dl-resultado thead th")].find((x) => x.textContent === "nome_documento_gerado");
+    checar("cabeçalho com ponto de quebra depois do _", (th?.querySelectorAll("wbr").length ?? 0) === 2, th?.outerHTML);
     m.clicar("Baixar CSV");
     const b = m.t.baixados[0];
     igual("arquivo", [b?.nome, b?.tipo], ["documentos-em-lote.csv", "text/csv;charset=utf-8"]);
@@ -285,6 +348,11 @@ export async function verificarAppResultado(): Promise<void> {
       "CSV com as colunas e o =cmd() neutralizado",
       (b?.conteudo ?? "").includes("nome;cargo;processo_destino;nome_documento_gerado;numero_sei_gerado;link_documento_gerado") &&
         (b?.conteudo ?? "").includes("'=cmd()"),
+      b?.conteudo,
+    );
+    checar(
+      "CSV com o link inteiro do documento",
+      (b?.conteudo ?? "").includes(`https://${HOST}/sei/controlador.php?acao=procedimento_trabalhar&id_documento=901`),
       b?.conteudo,
     );
     // Cópia rica (com links) quando o navegador deixa.
@@ -306,6 +374,7 @@ export async function verificarAppResultado(): Promise<void> {
       (ricos[0] ?? "").includes('<a href="https://') && m.t.avisos[0] === "Copiado com links clicáveis",
       m.t.avisos,
     );
+    checar("cópia com o link inteiro como texto", (ricos[0] ?? "").includes("&amp;id_documento=901</a>"), ricos[0]);
     checar("sem botão Cancelar", !botao(m.doc, "Cancelar"));
     m.app.destruir();
   }

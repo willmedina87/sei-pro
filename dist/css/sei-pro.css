@@ -55,17 +55,6 @@
     padding-top: 6px;
     background: #fff;
 }
-.sheetsLoginPro i {
-    font-size: 1em !important;
-    margin: 0 3px !important;
-}
-#authorizeButtonPro, #signoutButtonPro {
-    padding: 3px !important;
-    background-color: transparent;
-}
-#authorizeButtonPro {
-    padding: 3px 6px !important;
-}
 .sheetsUpdate {
     position: absolute;
     right: 0;
@@ -203,20 +192,6 @@ a.iconSelectStyleTable {
 }
 .color10 a.iconSelectStyleTable {
 	filter: hue-rotate(360deg);
-}
-#optionsQrAdvanced input[type="text"], #optionsQrAdvanced select {
-	background: #eaeaea;
-    padding: 4px 0px;
-    min-width: 150px;
-}
-#optionsQrAdvanced input[type="color"] {
-	width: 40px;
-    height: 20px;
-}
-#optionsQrAdvanced label {
-    display: block;
-    margin: 14px 0 3px 0;
-	min-width: 200px;
 }
 .linkDialog {
 	cursor: pointer !important; 
@@ -3239,10 +3214,14 @@ div.infraTooltipTexto i.far {
     padding: 5px;
     border-radius: 5px;
 }
+/* Limite de altura removido: com o editor atual do SEI 5 (CKEditor 5), a area editavel cresce com o conteudo e a
+   rolagem passou a ser da pagina. Com o limite de 640px, o texto que passava dele era desenhado por cima do rodape
+   (camada cinza fora da pagina), so na tela de edicao.
 .ck-editor__editable_inline {
     max-height: 640px;
     overflow-y: scroll;
 }
+*/
 #printBoxPro,
 #view_doc.readOnly {
     border: none;
@@ -4002,9 +3981,6 @@ div#dialogBoxDocLote p {
 #tabChartAtivPanel .chartAtivPanelDiv {
     padding: 20px 0;
 }
-.cke_contents.resizeDisplayLink {
-    min-height: 280px;
-}
 #checkNaoAssinados {
     font-size: 10pt;
     display: inline;
@@ -4405,4 +4381,20 @@ label.infraAreaDados {
 .chosen-container .chosen-results li {
     float: initial !important;
     padding: 5px 6px !important;
+}
+
+/* Icones dos botoes do SEI Pro na barra do editor (CKEditor 5). Os botoes usam a classe "fab" (fonte Font Awesome 5
+   Brands, que nao tem esses desenhos) e so apareciam pela regra ".newSEI button.ck-button i" do sei-slim.css. Desde o
+   Estilo Avancado (3.9), que desliga o estilo antigo (localStorage.seiSlim), a regra deixa de valer na janela do
+   editor e os botoes ficam vazios. Aqui a fonte certa vale sempre. */
+button.ck-button.cke_iconPro > i[class*="fa-"] {
+    font-family: "Font Awesome 5 Pro" !important;
+}
+
+/* Arvore do processo junto com a extensao SEI+Trello (#137). O SEI+Trello confunde o SEI 4 com o 3.0.15 (os dois tem
+   div#header e div#container) e transforma o body da arvore numa coluna flex da altura da janela, com overflow:hidden
+   no #header. Quando a arvore com os paineis do SEI Pro passa da altura da janela, o #header (numero do processo) era
+   o unico item que podia encolher e ficava com altura zero. */
+body.infraArvore > #header {
+    flex-shrink: 0;
 }

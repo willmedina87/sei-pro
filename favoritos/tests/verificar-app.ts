@@ -79,6 +79,41 @@ export async function verificarApp(): Promise<void> {
     a.chamadas.some(([op, x]) => op === "abrirProcesso" && (x as { id: string }).id === "1"),
   );
 
+  const linhasMon = [...a.raiz.querySelectorAll("li.fav-item")];
+  checar(
+    "cada monitorado tem um 'abrir em nova aba' e um 'copiar', depois do numero",
+    linhasMon.length === 3 &&
+      linhasMon.every(
+        (li) =>
+          li.querySelectorAll(".spro-nova-guia").length === 1 &&
+          li.querySelectorAll(".spro-copiar-num").length === 1 &&
+          li.querySelector(".spro-nova-guia")?.previousElementSibling === li.querySelector(".fav-protocolo") &&
+          li.querySelector(".spro-copiar-num")?.previousElementSibling === li.querySelector(".spro-nova-guia"),
+      ),
+  );
+  const antesChamadas = a.chamadas.length;
+  (a.raiz.querySelector('li[data-id="2"] .spro-nova-guia') as HTMLElement).click();
+  checar(
+    "nova aba: abrirProcesso com novaAba=true",
+    a.chamadas.length === antesChamadas + 1 &&
+      JSON.stringify(a.chamadas.at(-1)?.[1]) === JSON.stringify({ id: "2", protocolo: "50300.000002/2026-02", novaAba: true }),
+    a.chamadas.at(-1),
+  );
+  const antesCopias = a.copiados.length;
+  (a.raiz.querySelector('li[data-id="2"] .spro-copiar-num') as HTMLElement).click();
+  await tique();
+  checar(
+    "copiar: numero da linha, sem abrir o processo",
+    a.copiados.at(-1) === "50300.000002/2026-02" && a.copiados.length === antesCopias + 1 && a.chamadas.length === antesChamadas + 1,
+    a.copiados,
+  );
+  a.copiados.length = 0;
+  checar(
+    "copiar: feedback no botao",
+    a.raiz.querySelector('li[data-id="2"] .spro-copiar-num')?.classList.contains("spro-copiado") === true,
+  );
+  checar("botoes nao marcam o monitorado", !a.raiz.querySelector('li[data-id="2"]')?.classList.contains("fav-item-selecionado"));
+
   const busca = a.raiz.querySelector('input[type="search"]') as HTMLInputElement;
   busca.value = "contrato";
   disparar(busca, "input");
@@ -563,7 +598,10 @@ export async function verificarApp(): Promise<void> {
   await df.repos.unidade.editar("71", { documentos: [{ id: "9", numero: "0104019", titulo: "Despacho 12", criadoEm: 1 }] });
   await df.app.iniciar();
   const docs = df.raiz.querySelector('li[data-id="71"] .fav-docs');
-  checar("lista os documentos do monitorado", !!docs && /0104019/.test(docs.textContent ?? "") && /Despacho 12/.test(docs.textContent ?? ""));
+  checar(
+    "lista os documentos do monitorado",
+    !!docs && /0104019/.test(docs.textContent ?? "") && /Despacho 12/.test(docs.textContent ?? ""),
+  );
   botao(docs!, "0104019 — Despacho 12")!.click();
   await tique(20);
   checar(
@@ -575,4 +613,30 @@ export async function verificarApp(): Promise<void> {
   botao(docs!, "Tirar 0104019 dos documentos monitorados")!.click();
   await tique(60);
   checar("tirar o documento", !(await df.repos.unidade.obter("71"))?.documentos?.length);
+}
+
+export async function verificarAlturaDaLista(): Promise<void> {
+  secao("altura da lista: limitada com alca no painel embutido, solta no lateral");
+  {
+    const a = montar({ limitarAltura: true });
+    await a.repos.unidade.adicionar({ id: "1", protocolo: "50300.000001/2026-01", tipo: "Fiscalização" });
+    await a.app.iniciar();
+    const corpo = a.raiz.querySelector<HTMLElement>(".fav-corpo")!;
+    const alca = a.raiz.querySelector<HTMLElement>(".spro-altura-alca");
+    checar("a lista ganha a area com altura limitada", corpo.classList.contains("spro-altura-rolagem") && corpo.style.getPropertyValue("--spro-altura-max") === "520px");
+    checar("a alca fica logo depois da lista", !!alca && corpo.nextElementSibling === alca);
+    checar("alca acessivel (separator horizontal, focavel)", alca?.getAttribute("role") === "separator" && alca?.getAttribute("aria-orientation") === "horizontal" && alca?.getAttribute("tabindex") === "0");
+    // A alca sobrevive aos redesenhos da lista (o corpo e trocado por dentro).
+    await a.repos.unidade.adicionar({ id: "2", protocolo: "50300.000002/2026-02", tipo: "Contrato" });
+    await tique(30);
+    checar("redesenhar a lista nao troca a alca", a.raiz.querySelector(".spro-altura-alca") === alca && a.raiz.querySelectorAll("li.fav-item").length === 2);
+    disparar(alca!, "dblclick");
+    await tique();
+    checar("duplo clique ajusta ao conteudo e grava a escolha", corpo.getAttribute("data-altura") === "auto" && JSON.stringify((await a.area.obter("spro_altura:favoritos"))["spro_altura:favoritos"]) === JSON.stringify({ auto: true, px: null }));
+  }
+  {
+    const b = montar();
+    await b.app.iniciar();
+    checar("sem o dep (painel lateral): sem alca e sem limite", !b.raiz.querySelector(".spro-altura-alca") && !b.raiz.querySelector(".spro-altura-rolagem"));
+  }
 }

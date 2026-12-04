@@ -156,10 +156,19 @@ await teste('app: o botão de ação do lote repassa o clique ao link nativo', a
   assert.equal(cliques, 1);
   app.fechar();
 });
-await teste('app: exportar CSV baixa a visão filtrada no formato ListaProcessos_SEIPro (21 colunas)', async () => {
+await teste('app: exportar CSV baixa a visão filtrada', async () => {
   const { app, baixados } = await montar();
   app.definirVisao({ busca: 'resp:teste01' });
   qa(app, '.spro-bt').find((b) => dicaDe(b) === 'Exportar CSV')!.click();
+  assert.equal(baixados.length, 1);
+  assert.equal(baixados[0]![0], 'processos-2026-10-11.csv');
+  assert.equal(baixados[0]![1].split('\r\n').length, 5);
+  app.fechar();
+});
+await teste('app: CSV completo baixa a visão filtrada no formato ListaProcessos_SEIPro (21 colunas)', async () => {
+  const { app, baixados } = await montar();
+  app.definirVisao({ busca: 'resp:teste01' });
+  qa(app, '.spro-bt').find((b) => dicaDe(b).startsWith('CSV completo'))!.click();
   assert.equal(baixados.length, 1);
   assert.match(baixados[0]![0], /^ListaProcessos_SEIPro_\d{8}_\d{2}_\d{2}_\d{2}\.csv$/);
   const linhas = baixados[0]![1].replace(/^\uFEFF/, '').split('\r\n');
@@ -449,6 +458,17 @@ await teste('app: sigiloso nao tem lapis de especificacao (o SEI nao a entrega)'
   assert.equal(sig.querySelector('.spro-c-especificacao .spro-lapis'), null);
   app.fechar();
 });
+await teste('app: etiqueta de sigiloso e um cadeado com dica, antes dos botoes de abrir/copiar (nao e cortada)', async () => {
+  const { app } = await montar();
+  const cel = qa(app, '.spro-linha').find((l) => l.getAttribute('data-id') === '157584')!.querySelector('.spro-c-processo')!;
+  const etiqueta = cel.querySelector('.spro-sigilo-ic')!;
+  assert.equal(etiqueta.getAttribute('aria-label'), 'Processo sigiloso');
+  assert.equal(etiqueta.getAttribute('data-tip'), 'Processo sigiloso');
+  assert.ok(etiqueta.querySelector('svg'));
+  const filhos = [...cel.children];
+  assert.ok(filhos.indexOf(etiqueta) < filhos.findIndex((c) => c.classList.contains('spro-nova-guia')));
+  app.fechar();
+});
 await teste('app: clicar no prazo abre o menu do modulo de prazos para aquele processo', async () => {
   prazosAbertos.length = 0;
   const { app } = await montar();
@@ -713,6 +733,45 @@ await teste('app: icone de origem (recebido/gerado) com dica e icone para abrir 
   assert.equal(nova.getAttribute('href'), g.querySelector('.spro-proc')!.getAttribute('href'));
   assert.equal(nova.previousElementSibling, g.querySelector('.spro-proc'), 'logo depois do numero');
   app.fechar();
+});
+await teste('app: botao Copiar numero do processo ao lado do abrir em nova guia (uma vez por linha, copia, nao propaga, feedback, teclado)', async () => {
+  const copiados: string[] = [];
+  const antes = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (t: string) => void copiados.push(t) } } });
+  try {
+    const { app } = await montar();
+    const linhas = qa(app, '.spro-linha');
+    assert.ok(linhas.length > 1);
+    for (const l of linhas) assert.equal(l.querySelectorAll('.spro-copiar-num').length, 1, 'um por linha');
+    const l = linhas[0]!;
+    const b = l.querySelector<HTMLButtonElement>('.spro-copiar-num')!;
+    assert.equal(b.getAttribute('aria-label'), 'Copiar n\u00famero do processo');
+    assert.equal(b.hasAttribute('title'), false);
+    assert.equal(b.getAttribute('type'), 'button');
+    assert.equal(b.previousElementSibling, l.querySelector('.spro-nova-guia'), 'logo depois do abrir em nova guia');
+    let subiu = 0;
+    l.addEventListener('click', () => void subiu++);
+    l.addEventListener('keydown', () => void subiu++);
+    const marcadasAntes = marcadas(app.host.ownerDocument);
+    b.click();
+    await tick();
+    assert.deepEqual(copiados, [l.querySelector('.spro-proc')!.textContent]);
+    assert.match(copiados[0]!, /^[\d.]+\/\d{4}-\d{2}$/);
+    assert.equal(subiu, 0, 'clique nao propaga');
+    assert.equal(marcadas(app.host.ownerDocument), marcadasAntes);
+    assert.ok(b.classList.contains('spro-copiado'), 'feedback');
+    assert.equal(b.querySelector('[role=status]')!.textContent, 'N\u00famero copiado');
+    assert.equal(b.querySelectorAll('svg').length, 1);
+    const EV = (b.ownerDocument.defaultView as unknown as { Event: typeof Event }).Event;
+    b.dispatchEvent(new EV('keydown', { bubbles: true }));
+    assert.equal(subiu, 0, 'Enter no botao nao sobe');
+    await new Promise((r) => setTimeout(r, 1600));
+    assert.ok(!b.classList.contains('spro-copiado'), 'reverte');
+    assert.equal(b.querySelector('[role=status]')!.textContent, '');
+    app.fechar();
+  } finally {
+    if (antes) Object.defineProperty(globalThis, 'navigator', antes); else delete (globalThis as { navigator?: unknown }).navigator;
+  }
 });
 await teste('app: filtros Recebidos e Gerados na faixa dos rapidos, na ordem pedida, e um desliga o outro', async () => {
   const doc = ativarToggle(docFixture('caixa_prazos.html'));
@@ -987,4 +1046,45 @@ await teste('andamento: o botao Atualizar pede novo aviso e reconsulta todos os 
   await esperarAte(() => consultados.length >= primeira * 2);
   assert.equal(consultados.length, primeira * 2, 'todos reconsultados');
   a.app.fechar();
+});
+
+await teste('altura: a grade tem area limitada (68vh), alca no fim, e a janela de linhas acompanha o redimensionamento', async () => {
+  const { app } = await montar();
+  const raiz = q<HTMLElement>(app, '.spro-tabela');
+  const rolagem = q<HTMLElement>(app, '.spro-rolagem');
+  const alca = q<HTMLElement>(app, '.spro-altura-alca');
+  assert.ok(rolagem.classList.contains('spro-altura-rolagem'), 'a area usa o componente');
+  assert.equal(rolagem.style.getPropertyValue('--spro-altura-max'), '68vh', 'padrao 68vh');
+  assert.equal(raiz.lastElementChild, alca, 'a alca e o ultimo filho do container da grade');
+  assert.equal(alca.getAttribute('role'), 'separator');
+  assert.equal(alca.getAttribute('aria-orientation'), 'horizontal');
+  assert.equal(alca.getAttribute('aria-controls'), rolagem.id);
+
+  // Layout simulado: janela de 340 px (10 linhas de 34); area com a altura pedida (--spro-altura-max em px).
+  const antes = linhas(app).length;
+  Object.defineProperty(rolagem, 'clientHeight', { configurable: true, get: () => Math.min(100000, Number.parseFloat(rolagem.style.getPropertyValue('--spro-altura-max')) || 340) });
+  rolagem.getBoundingClientRect = (() => ({ height: Math.min(100000, Number.parseFloat(rolagem.style.getPropertyValue('--spro-altura-max')) || 340) })) as never;
+  const evento = (tipo: string, y: number) => {
+    const Ev = (alca.ownerDocument.defaultView as unknown as { Event: typeof Event }).Event;
+    const ev = new Ev(tipo, { bubbles: true, cancelable: true });
+    Object.assign(ev, { clientY: y, pointerId: 1, button: 0 });
+    alca.dispatchEvent(ev);
+  };
+  alca.dispatchEvent(new ((alca.ownerDocument.defaultView as unknown as { Event: typeof Event }).Event)('dblclick', { bubbles: true }));
+  await tick();
+  assert.equal(rolagem.getAttribute('data-altura'), 'auto', 'duplo clique ajusta ao conteudo');
+  assert.ok(linhas(app).length >= antes, 'ajustar ao conteudo nao tira linhas');
+  evento('pointerdown', 0);
+  evento('pointermove', -10000);
+  evento('pointerup', -10000);
+  await tick();
+  assert.equal(rolagem.style.getPropertyValue('--spro-altura-max'), '120px', 'o arrasto respeita o minimo');
+  const menor = linhas(app).length;
+  assert.ok(menor <= antes && menor > 0, `janela encolhe com a area (${antes} -> ${menor}), sem zerar`);
+  // Sem linhas em branco: os espacadores somam o total de linhas e a janela cobre a area visivel.
+  const corpo = q<HTMLElement>(app, '.spro-corpo');
+  const topo = Number.parseFloat(corpo.style.paddingTop) || 0;
+  const fundo = Number.parseFloat(corpo.style.paddingBottom) || 0;
+  assert.ok(topo + fundo + menor * 34 > 0 && menor * 34 >= 120, 'as linhas desenhadas cobrem a area visivel');
+  app.fechar();
 });

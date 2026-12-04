@@ -146,6 +146,8 @@ export interface ConfigQuadro {
   ordemCartoes?: Record<string, string[]>;
   /** Colunas recolhidas (chaves), salvas entre acessos. */
   colunasRecolhidas?: string[];
+  /** Mostra também as colunas de marcador sem processos (destinos para soltar). Padrão: ocultas. */
+  colunasVazias?: boolean;
   /** Largura das colunas/cartões em pixels (200 a 500; padrão 280). */
   larguraColuna?: number;
 }

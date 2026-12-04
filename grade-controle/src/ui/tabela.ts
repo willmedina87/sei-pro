@@ -10,6 +10,9 @@ import { type Coluna, type CampoOrdem, type CriterioOrdem, type Densidade, type 
 import { resumoDaNota } from '../modelo/checklist';
 import { corDoMarcador } from './cores';
 import { iconeGrade } from './icones';
+import { acoesDoNumero } from '../../../sei-comum/src/ui/acoesNumeroProcesso';
+import { alturaRedimensionavel } from '../../../sei-comum/src/ui/alturaRedimensionavel';
+import type { Area } from '../../../sei-comum/src/armazenamento/area';
 
 export const ALTURA: Record<Densidade, number> = { compacta: 34, confortavel: 48 };
 const LARGURA: Record<Coluna, string> = {
@@ -83,10 +86,12 @@ function celula(p: Processo, c: Coluna, ctx: Ctx, props: PropsTabela): HTMLEleme
       if (!props.semOrigem) td.append(h('span', { class: `spro-origem spro-origem-${p.grupo}`, title: rec ? 'Processo recebido: veio de outra unidade' : 'Processo gerado: autuado nesta unidade', role: 'img', 'aria-label': rec ? 'Processo recebido' : 'Processo gerado' }, iconeGrade(rec ? 'recebido' : 'gerado', 16)));
       const a = h('a', { class: `spro-proc${p.naoVisualizado ? ' spro-novo' : ''}`, href: p.link ?? '#', title: 'Abrir o processo' }, p.protocolo);
       td.append(a);
-      if (p.link) td.append(h('a', { class: 'spro-nova-guia', href: p.link, target: '_blank', rel: 'noopener', title: 'Abrir em nova guia', 'aria-label': `Abrir ${p.protocolo} em nova guia` }, iconeGrade('novaGuia', 14)));
-      if (p.sigiloso) td.append(h('span', { class: 'spro-sigilo', title: 'Processo sigiloso' }, 'sigiloso'));
+      // As etiquetas vêm antes dos botões de abrir/copiar: eles só aparecem ao passar o mouse, e numa coluna estreita
+      // é melhor que o fim da célula corte um deles do que a etiqueta. Sigiloso é um cadeado (cabe em qualquer número).
+      if (p.sigiloso) td.append(h('span', { class: 'spro-sigilo spro-sigilo-ic', 'data-tip': 'Processo sigiloso', role: 'img', 'aria-label': 'Processo sigiloso' }, iconeGrade('cadeado', 13)));
       if (p.urgente) td.append(h('span', { class: 'spro-urgente', title: 'Marcado como urgente' }, 'urgente'));
       if (p.trancado) td.append(h('span', { class: 'spro-sigilo', title: 'Processo trancado' }, 'trancado'));
+      td.append(acoesDoNumero({ protocolo: p.protocolo, doc: document, href: p.link }));
       break;
     }
     case 'tipo':
@@ -172,12 +177,18 @@ function celula(p: Processo, c: Coluna, ctx: Ctx, props: PropsTabela): HTMLEleme
   return td;
 }
 
-export function criarTabela(inicial: PropsTabela) {
+/** Altura da area de linhas: 68vh por padrao, com a alca de redimensionar no fim da grade (sei-comum/ui/alturaRedimensionavel). */
+export const PADRAO_ALTURA_VH = 68;
+
+export function criarTabela(inicial: PropsTabela, opcoes: { area?: Area | null } = {}) {
   let p = inicial;
   const cabecalho = el('div', 'spro-cab');
   const corpo = el('div', 'spro-corpo');
   const rolagem = h('div', { class: 'spro-rolagem', tabindex: '-1' }, corpo);
   const raiz = h('div', { class: 'spro-tabela', role: 'table' }, cabecalho, rolagem);
+  // A janela de linhas depende da altura visivel: ao redimensionar, desenha de novo (sem linhas em branco).
+  const altura = alturaRedimensionavel({ rolagem, chave: 'grade-controle', padraoVh: PADRAO_ALTURA_VH, area: opcoes.area ?? null, rotulo: 'Redimensionar a altura da grade de processos', aoMudar: () => { if (p.linhas.length) desenharJanela(); } });
+  raiz.append(altura.alca);
   let ultimaChave = '';
   let focarEdicao = false;
   let focoNaEdicao = false;
@@ -292,5 +303,5 @@ export function criarTabela(inicial: PropsTabela) {
   }
 
   atualizar(inicial);
-  return { el: raiz, atualizar, mostrar, rolagem };
+  return { el: raiz, atualizar, mostrar, rolagem, altura };
 }

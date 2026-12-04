@@ -22,9 +22,24 @@ export interface ChamadaTool {
   extra_content?: unknown;
 }
 
+/**
+ * Parte de uma mensagem com imagem. Só a chamada de visão isolada (`ver_imagem`)
+ * usa partes: o histórico do motor continua em texto puro.
+ */
+/** Figura recortada e reduzida no painel, pronta para o cartão e para a chamada de visão. */
+export interface ImagemPronta {
+  dataUrl: string;
+  largura: number;
+  altura: number;
+  /** Texto curto para o cartão de permissão ("figura p3-1 do documento 1234567"). */
+  descricao: string;
+}
+
+export type ParteConteudo = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 export type Mensagem =
   | { role: "system"; content: string }
-  | { role: "user"; content: string }
+  | { role: "user"; content: string | ParteConteudo[] }
   | { role: "assistant"; content: string | null; tool_calls?: ChamadaTool[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
@@ -159,6 +174,13 @@ export interface InterfaceMotor {
    * conector, sem memorizar junto do restrito (são autorizações diferentes).
    */
   consentir(tipo: "restrito" | "conector", detalhe: string): Promise<boolean>;
+  /**
+   * Cartão com a miniatura da figura antes de ela ir ao serviço de IA
+   * (`ver_imagem`). "todas" vale para as próximas da conversa — menos as de
+   * documento restrito, que perguntam sempre (e o cartão nem oferece "todas").
+   * Sem cartão no painel, nada é enviado. `sinal`: o Parar fecha o cartão.
+   */
+  consentirImagem?(img: ImagemPronta, o: { restrito: boolean; sinal?: AbortSignal }): Promise<"esta" | "todas" | "nao">;
   /** Autoriza uma chamada a conector MCP (só quando a permissão é "aprovar"). */
   aprovarExterno?(p: PedidoExterno): Promise<DecisaoExterna>;
   /**
@@ -174,6 +196,7 @@ export interface InterfaceMotor {
   integridade?(documento: string, achados: Array<{ classe: string; trecho: string; motivo?: string }>): void;
   perguntar(pergunta: string, opcoes: string[]): Promise<string>;
   tarefas(lista: Tarefa[]): void;
+  /** O ACUMULADO deste motor desde que foi criado (não o gasto da última chamada). */
   uso(total: Uso): void;
   aviso(texto: string): void;
 }

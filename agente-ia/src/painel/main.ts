@@ -13,20 +13,25 @@
 import { Pseudonimos } from "@nucleo/privacidade/anonimizar";
 import { Motor, type TelaAtual } from "../motor/motor";
 import { promptSistema } from "../motor/prompt";
-import { COMPATIVEIS, ENDERECO_OUTRO, atalhoDeEndereco, campoModeloEhSelect, conferirChave, criarProvedor, DOC_CHAVES, enderecoDoServico, listarModelos, MODELO_OUTRO, MODELO_PADRAO, normalizarUrl, SERVICOS, TEMPERATURA_PADRAO, type Ajustes, type Servico } from "../motor/provedor";
-import { RegistroTools } from "../motor/tools";
-import type { DecisaoPlano, InterfaceMotor, Mensagem, PlanoPrevisto, Tarefa, Uso } from "../motor/tipos";
+import { aceitaImagem, COMPATIVEIS, ehErroDeImagem, ENDERECO_OUTRO, ErroProvedor, traduzirErroDeVisao, atalhoDeEndereco, campoModeloEhSelect, conferirChave, criarProvedor, DOC_CHAVES, enderecoDoServico, listarModelos, MODELO_OUTRO, MODELO_PADRAO, normalizarUrl, SERVICOS, servicosOferecidos, TEMPERATURA_PADRAO, type Ajustes, type ModeloDisponivel, type Servico } from "../motor/provedor";
+import { ErroSessaoSei, modoModulo } from "../motor/orgao";
+import { RegistroTools, type ServicoDeImagens } from "../motor/tools";
+import type { DecisaoPlano, ImagemPronta, InterfaceMotor, Mensagem, PlanoPrevisto, Tarefa, Uso } from "../motor/tipos";
 import { PontePainel } from "../ponte/cliente";
 import { toolsMotor } from "../tools/motor";
 import { atualizarOpcaoProjetos } from "../tools/projetos";
+import { INSTRUCAO_FIGURAS_AUXILIAR, PROMPT_VISAO, TOOLS_FORA_DO_AUXILIAR } from "../tools/imagem";
+import { prepararImagem } from "./imagem";
 import { TOOLS_SEI } from "../tools/sei";
 import { duracao, formatarUso, h, icone, markdown, moeda } from "./dom";
 import * as historico from "./historico";
 import { cotacaoDolar, type Cotacao } from "./cambio";
+import { ContadorDeUso, modeloDeVisao, modelosCurtos } from "./uso";
 import { sugestoesPara } from "./sugestoes";
 import { inversaDe, motivoSemDesfazer, type AcaoFeita, type ResultadoDeEscrita } from "./desfazer";
 import { avaliarRegras, guardarRegras, listarRegras, recadoDoBloqueio, REGRAS_SUGERIDAS, type Regra } from "./regras";
-import { CHAVE_CONFIG, configPadrao } from "./config";
+import { aplicarModoModulo, CHAVE_CONFIG, configPadrao } from "./config";
+import { LINHA_DO_ORGAO, MSG_SEM_IA_NO_ORGAO, semIaNoOrgao } from "./modulo";
 import { cabeMaisUma, gastoDeHoje, somarGastoDoDia, type Limites } from "./gasto";
 import { anotar, blocoDeMemoria, guardarMemoria, listarMemoria, MAX_TEXTO, type Lembranca } from "./memoria";
 import {
@@ -198,11 +203,26 @@ function ajudaDoServico(svc: Servico): Node[] {
 class App {
   private readonly raiz = document.getElementById("app")!;
   private readonly ponte = new PontePainel();
+  /**
+   * Modo módulo (`SEIPRO_MODULO`): a IA é a do órgão, pelo repasse do servidor.
+   * Sem escolha de serviço, endereço, chave, crédito, câmbio, MCP, skills por
+   * endereço e rotinas (ver `modulo.ts`).
+   */
+  private readonly modulo = modoModulo();
+  /** Modo módulo: a lista do `/models` do órgão (`null` enquanto não chega) e se o órgão não tem IA. */
+  private orgao: { modelos: ModeloDisponivel[] | null; semIA: boolean } = { modelos: null, semIA: false };
+  private orgaoPronto: Promise<void> = Promise.resolve();
+  /** Um envio está esperando a lista do órgão (ver `enviar`). */
+  private esperandoOrgao = false;
   private config: Config = configPadrao();
   private privacidade = new Pseudonimos();
   private motor: Motor | null = null;
   private transcricao: Item[] = [];
-  private uso: Uso = { entrada: 0, saida: 0, custo: 0 };
+  /** Gasto da conversa, somado de todos os motores que trabalharam nela (ver `uso.ts`). */
+  private contador = new ContadorDeUso();
+  private get uso(): Uso {
+    return this.contador.total;
+  }
   private tarefas: Tarefa[] = [];
   private anexo: Anexo | null = null;
   /** Geração da leitura de anexo em curso: trocar ou remover o anexo invalida a anterior. */
@@ -320,7 +340,7 @@ class App {
     if (m.config) {
       const salvo = (await chrome.storage.local.get(CHAVE_CONFIG))[CHAVE_CONFIG] as Partial<Config> | undefined;
       const antes = this.config;
-      this.config = { ...this.config, ...salvo };
+      this.config = this.comModo({ ...this.config, ...salvo });
       // A configuração do arquivo não passa por `aplicarConfig`: sem isto o
       // `sync` (velho) ganharia de volta na próxima sincronia.
       await espelharConfig(this.config);
@@ -331,6 +351,58 @@ class App {
     this.fluxosIgnorados = await listarIgnorados();
     await espelharListas({ skills: this.skills, colecoes: this.colecoes, regras: this.regras, memoria: this.memoria, rotinas: this.rotinas, conectores: this.conectores, fluxos: this.fluxos });
     for (const redesenhar of this.redesenharConfig) redesenhar();
+  }
+
+  /**
+   * Toda config lida (storage, `sync`, arquivo, outra janela) ou gravada passa
+   * por aqui. No modo módulo vira a do órgão — sem chave nem endereço, com um
+   * modelo da lista dele —, e por isso o painel nunca grava chave no módulo.
+   * Na extensão devolve a mesma config.
+   */
+  private comModo(c: Config): Config {
+    return aplicarModoModulo(c, this.orgao.modelos);
+  }
+
+  /** O que só existe na extensão (serviço, chave, MCP, câmbio, rotinas...): no modo módulo, fica de fora. */
+  private soNaExtensao<T>(el: T): T | null {
+    return this.modulo ? null : el;
+  }
+
+  /** Há IA para conversar: na extensão, a chave do usuário; no módulo, a do órgão (salvo se ele não tiver). */
+  private temIA(): boolean {
+    return this.modulo ? !this.orgao.semIA : Boolean(this.config.chave);
+  }
+
+  /**
+   * Modo módulo: a lista de modelos do órgão (`/models` do repasse). Com ela, a
+   * config é conferida (modelo fora da lista vira o padrão do órgão). Órgão sem
+   * IA (404 `config`): a tela diz isso, em vez de pedir chave.
+   */
+  private async buscarModelosDoOrgao(): Promise<ModeloDisponivel[]> {
+    try {
+      const modelos = await listarModelos({ servico: "orgao" });
+      this.orgao = { modelos, semIA: false };
+      const antes = this.config;
+      this.config = this.comModo(this.config);
+      this.configMudouDeFora(antes);
+      return modelos;
+    } catch (e) {
+      if (!semIaNoOrgao(e)) throw e;
+      this.orgao = { modelos: null, semIA: true };
+      throw new Error(MSG_SEM_IA_NO_ORGAO);
+    } finally {
+      if (this.elConversa && !this.transcricao.length && !this.arquivada) this.redesenhar();
+      else if (this.elEnviar) this.estadoEnvio();
+    }
+  }
+
+  /** Ao abrir o painel (e antes de enviar, se ainda não veio): falha aqui não derruba nada, o envio mostra o erro. */
+  private carregarOrgao(): Promise<void> {
+    this.orgaoPronto = this.buscarModelosDoOrgao().then(
+      () => undefined,
+      () => undefined,
+    );
+    return this.orgaoPronto;
   }
 
   /**
@@ -354,6 +426,7 @@ class App {
     const controle = this.controleArquivo;
     return {
       temSeletor: Boolean(controle),
+      modulo: this.modulo,
       configurado: async () => (controle ? controle.configurado() : false),
       status: async () => (controle ? controle.status() : null),
       // Escolher, reconectar e "agora" pedem o seletor ou a permissão, que só
@@ -452,7 +525,8 @@ class App {
   async iniciar(): Promise<void> {
     await this.ponte.iniciar();
     const salvo = (await chrome.storage.local.get(CHAVE_CONFIG))[CHAVE_CONFIG] as Partial<Config> | undefined;
-    this.config = { ...this.config, ...salvo };
+    this.config = this.comModo({ ...this.config, ...salvo });
+    if (this.modulo) void this.carregarOrgao();
     this.skills = await listarSkills();
     this.colecoes = await listarColecoes();
     this.regras = await listarRegras();
@@ -477,10 +551,10 @@ class App {
         if (deveAgendar(Object.keys(mud))) this.agendarArquivo();
         if (mud[CHAVE_STATUS]) this.redesenharArquivo?.();
         const cfg = mud[CHAVE_CONFIG]?.newValue as Partial<Config> | undefined;
-        if (cfg && JSON.stringify({ ...this.config, ...cfg }) !== JSON.stringify(this.config)) {
+        if (cfg && JSON.stringify(this.comModo({ ...this.config, ...cfg })) !== JSON.stringify(this.config)) {
           // A configuração mudou fora deste painel (o arquivo a trouxe, ou outra janela).
           const antes = this.config;
-          this.config = { ...this.config, ...cfg };
+          this.config = this.comModo({ ...this.config, ...cfg });
           this.configMudouDeFora(antes);
           for (const redesenhar of this.redesenharConfig) redesenhar();
         }
@@ -508,7 +582,8 @@ class App {
       this.ultimoFoco = Date.now();
       void this.sincronizarArquivo();
     });
-    if (!this.config.chave) this.abrirConfig(true);
+    // No módulo não há chave a pedir: a IA é a do órgão.
+    if (!this.modulo && !this.config.chave) this.abrirConfig(true);
   }
 
   // ------------------------------------------------------------- tela
@@ -650,19 +725,22 @@ class App {
     );
     await this.restaurarSessao();
     this.atualizarAba();
-    void this.rodarRotinas();
-    void this.sincronizarAlarmes();
-    // Com o painel aberto, quem confere os vencimentos é esta varredura: o
-    // alarme do navegador acorda o service worker, não esta página.
-    setInterval(() => void this.rodarRotinas(), 5 * 60 * 1000);
-    // O background avisa quando um alarme vence; executar é sempre aqui.
-    try {
-      const porta = chrome.runtime.connect({ name: "agente-vivo" });
-      porta.onMessage.addListener((m: { tipo?: string }) => {
-        if (m?.tipo === "rodarRotinas") void this.rodarRotinas();
-      });
-    } catch {
-      /* sem background (Firefox): a varredura periódica cobre */
+    // Rotinas dependem do `chrome.alarms` do background: no modo módulo, desligadas.
+    if (!this.modulo) {
+      void this.rodarRotinas();
+      void this.sincronizarAlarmes();
+      // Com o painel aberto, quem confere os vencimentos é esta varredura: o
+      // alarme do navegador acorda o service worker, não esta página.
+      setInterval(() => void this.rodarRotinas(), 5 * 60 * 1000);
+      // O background avisa quando um alarme vence; executar é sempre aqui.
+      try {
+        const porta = chrome.runtime.connect({ name: "agente-vivo" });
+        porta.onMessage.addListener((m: { tipo?: string }) => {
+          if (m?.tipo === "rodarRotinas") void this.rodarRotinas();
+        });
+      } catch {
+        /* sem background (Firefox): a varredura periódica cobre */
+      }
     }
     this.redesenhar();
     this.elEntrada.focus();
@@ -819,7 +897,7 @@ class App {
         class: "primario",
         disabled: !etapa.acao,
         title: etapa.acao
-          ? this.config.chave
+          ? this.temIA()
             ? etapa.acao.titulo
             : "A minuta precisa do Agente de IA configurado: o clique abre a configuração."
           : `A etapa "${etapa.nome}" não tem pedido ao agente. Defina um no Estúdio de Fluxo para este botão funcionar.`,
@@ -876,7 +954,8 @@ class App {
 
   /** Busca a cotação do dia (uma vez por sessão, com cache de 6 h no storage). */
   private async atualizarCambio(): Promise<void> {
-    if (!this.config.reais) {
+    // No módulo não há gasto em reais: nada de cotação.
+    if (!this.config.reais || this.modulo) {
       this.cambio = null;
       this.mostrarUso();
       return;
@@ -903,8 +982,9 @@ class App {
   private mostrarUso(): void {
     this.conferirTetoDaRotina();
     if (!this.elCusto) return;
-    const uso = this.arquivada?.uso ?? this.uso;
-    this.elCusto.textContent = formatarUso(uso, this.cambio);
+    // No módulo o gasto é do órgão: o medidor mostra só os tokens.
+    const uso = this.modulo ? { ...(this.arquivada?.uso ?? this.uso), custo: 0 } : (this.arquivada?.uso ?? this.uso);
+    this.elCusto.textContent = formatarUso(uso, this.arquivada ? this.cotacaoDaConversa(this.arquivada) : this.cambio);
     const doCache = uso.cache ? ` \u00B7 ${uso.cache.toLocaleString("pt-BR")} tokens vieram do cache` : "";
     this.elCusto.title = uso.custo
       ? this.cambio
@@ -931,7 +1011,7 @@ class App {
     this.elEnviar.replaceChildren(icone(ocupado ? "parar" : "setaCima", ocupado ? 16 : 18));
     this.elEnviar.setAttribute("title", ocupado ? "Parar" : "Enviar");
     this.elEnviar.setAttribute("aria-label", ocupado ? "Parar" : "Enviar");
-    this.elEnviar.disabled = !ocupado && (!this.elEntrada.value.trim() || !this.config.chave || Boolean(this.arquivada));
+    this.elEnviar.disabled = !ocupado && (!this.elEntrada.value.trim() || !this.temIA() || Boolean(this.arquivada));
     this.elEntrada.disabled = Boolean(this.arquivada);
     this.elEntrada.placeholder = this.arquivada ? "Conversa guardada: abra uma nova para escrever." : "Pe\u00E7a algo sobre o SEI...";
   }
@@ -997,9 +1077,9 @@ class App {
             { class: "linha" },
             h(
               "button",
-              { class: "abrir", onclick: () => void this.verArquivada(c.id, dlg) },
+              { class: "abrir", onclick: () => void this.verArquivada(c.id, dlg), ...(c.modelos?.length ? { title: `Modelo(s): ${c.modelos.join(", ")}` } : {}) },
               h("b", {}, c.titulo),
-              h("small", {}, `${new Date(c.quando).toLocaleString("pt-BR")} \u00B7 ${c.mensagens} mensagem(ns)${c.uso.custo || c.uso.entrada ? ` \u00B7 ${formatarUso(c.uso)}` : ""}${c.host ? ` \u00B7 ${c.host}` : ""}`),
+              h("small", {}, this.linhaDaConversaSalva(c)),
             ),
             h("button", { class: "icone pequeno", title: "Exportar em Markdown", "aria-label": "Exportar", onclick: () => void this.exportar(c.id) }, icone("baixar", 15)),
             h(
@@ -1048,11 +1128,29 @@ class App {
     this.redesenhar();
   }
 
+  /** Data, mensagens, gasto, modelos e SEI de uma conversa guardada. */
+  private linhaDaConversaSalva(c: historico.ResumoConversa, o: { modelosInteiros?: boolean } = {}): string {
+    // No módulo, como no medidor: só os tokens.
+    const uso = this.modulo ? { ...c.uso, custo: 0 } : c.uso;
+    const gasto = uso.custo || uso.entrada ? formatarUso(uso, this.cotacaoDaConversa(c)) : "";
+    const modelos = o.modelosInteiros ? (c.modelos ?? []).join(", ") : modelosCurtos(c.modelos);
+    return [new Date(c.quando).toLocaleString("pt-BR"), `${c.mensagens} mensagem(ns)`, gasto, modelos, c.host ?? ""].filter(Boolean).join(" \u00B7 ");
+  }
+
+  /**
+   * Em reais quando o painel mostra em reais: pela cotação do dia da conversa;
+   * conversa guardada antes de existir a cotação, pela de hoje.
+   */
+  private cotacaoDaConversa(c: historico.ResumoConversa): { valor: number } | null {
+    if (!this.config.reais) return null;
+    return c.cotacao ? { valor: c.cotacao } : this.cambio;
+  }
+
   /** Baixa a conversa em Markdown — o que dá para juntar num processo ou guardar fora. */
   private async exportar(id: string): Promise<void> {
     const c = await historico.obter(id).catch(() => null);
     if (!c) return;
-    const linhas = [`# ${c.titulo}`, "", `_${new Date(c.quando).toLocaleString("pt-BR")}${c.host ? ` \u00B7 ${c.host}` : ""} \u00B7 ${formatarUso(c.uso)}_`, ""];
+    const linhas = [`# ${c.titulo}`, "", `_${this.linhaDaConversaSalva(c, { modelosInteiros: true })}_`, ""];
     for (const i of c.itens as Item[]) {
       if (i.tipo === "tool") linhas.push(`- \u2699\uFE0F ${i.rotulo}${i.detalhe ? ` (${i.detalhe})` : ""}`, "");
       else if (i.tipo === "usuario") linhas.push(`**Voc\u00EA:** ${i.texto}`, "");
@@ -1077,7 +1175,7 @@ class App {
     const servico = h(
       "select",
       { "aria-label": "Servi\u00E7o de IA" },
-      ...(Object.entries(SERVICOS) as Array<[Servico, (typeof SERVICOS)[Servico]]>).map(([id, info]) =>
+      ...servicosOferecidos().map(([id, info]) =>
         h("option", { value: id, ...(this.config.servico === id ? { selected: true } : {}) }, info.nome),
       ),
     );
@@ -1188,8 +1286,8 @@ class App {
         svc === "compativel" && !campoModeloEhSelect(svc, catalogoCompativel, modeloOutro) ? modeloLivre.value.trim() : modeloAtual
       ) || SERVICOS[svc].modeloPadrao || "";
       if (svc === "compativel" && !/^https?:\/\//.test(endereco)) return;
-      const origens = [`${new URL(endereco).origin}/*`];
-      const temPermissao = svc === "openrouter" || (await chrome.permissions.contains({ origins: origens }).catch(() => false));
+      // Órgão: o repasse é da mesma origem do SEI, sem permissão de host a pedir.
+      const temPermissao = svc === "openrouter" || svc === "orgao" || (await chrome.permissions.contains({ origins: [`${new URL(endereco).origin}/*`] }).catch(() => false));
       if (!temPermissao && !gesto) {
         modelo.replaceChildren(h("option", { value: escolhido, selected: true }, escolhido));
         ajudaModelo.textContent = "Clique em Atualizar para ver os modelos do servi\u00E7o (o navegador vai pedir a sua autoriza\u00E7\u00E3o).";
@@ -1204,18 +1302,26 @@ class App {
       modelo.replaceChildren(h("option", { value: "" }, "Buscando modelos..."));
       ajudaModelo.textContent = "";
       try {
-        const lista = await listarModelos({ servico: svc, url: endereco, chave: chave.value.trim() });
+        // Órgão: a lista já buscada ao abrir o painel; "Atualizar" (o gesto) busca de novo.
+        const lista =
+          svc === "orgao"
+            ? gesto || !this.orgao.modelos
+              ? await this.buscarModelosDoOrgao()
+              : this.orgao.modelos
+            : await listarModelos({ servico: svc, url: endereco, chave: chave.value.trim() });
         if ((servico.value as Servico) !== svc) return; // trocou de serviço no meio do caminho
         if (!lista.length) throw new Error("O servi\u00E7o n\u00E3o devolveu nenhum modelo.");
         const comPreco = svc === "openrouter";
-        const temEscolhido = lista.some((m) => m.id === escolhido);
+        // Órgão: modelo fora da lista não aparece como "(atual)"; vale o padrão do órgão.
+        const marcado = svc === "orgao" ? aplicarModoModulo({ ...this.config, modelo: escolhido }, lista, true).modelo : escolhido;
+        const temEscolhido = lista.some((m) => m.id === marcado);
         modeloOutro = false;
         modelo.replaceChildren(
-          ...(temEscolhido || !escolhido ? [] : [h("option", { value: escolhido, selected: true }, `${escolhido} (atual)`)]),
+          ...(temEscolhido || !marcado ? [] : [h("option", { value: marcado, selected: true }, `${marcado} (atual)`)]),
           ...lista.map((m) =>
             h(
               "option",
-              { value: m.id, ...(m.id === escolhido ? { selected: true } : {}) },
+              { value: m.id, ...(m.id === marcado ? { selected: true } : {}) },
               comPreco ? `${m.nome} \u2014 US$ ${m.precoEntrada.toFixed(2)} / ${m.precoSaida.toFixed(2)}` : m.nome,
             ),
           ),
@@ -1232,7 +1338,7 @@ class App {
             ),
           ),
         );
-        modeloAtual = modelo.value || escolhido;
+        modeloAtual = modelo.value || marcado;
         if (svc === "compativel") {
           catalogoCompativel = true;
           modeloLivre.value = modeloAtual;
@@ -1240,7 +1346,9 @@ class App {
         }
         ajudaModelo.textContent = comPreco
           ? "S\u00F3 modelos que usam ferramentas; pre\u00E7os em d\u00F3lares por milh\u00E3o de tokens (entrada / sa\u00EDda)."
-          : `${lista.length} modelo(s) do servi\u00E7o. A lista vem do pr\u00F3prio fabricante.`;
+          : svc === "orgao"
+            ? `${lista.length} modelo(s) liberado(s) pelo \u00F3rg\u00E3o.`
+            : `${lista.length} modelo(s) do servi\u00E7o. A lista vem do pr\u00F3prio fabricante.`;
         status.textContent = "";
         status.className = "status";
       } catch (e) {
@@ -1445,13 +1553,18 @@ class App {
       h("label", {}, "Skills (instru\u00E7\u00F5es da sua unidade)"),
       listaSkills,
       listaColecoes,
-      h("div", { class: "com-botao" }, novaSkill, novaColecao, this.skills.some((x) => x.url && x.sincronizar) || this.colecoes.length ? sincronizarAgora : null),
+      // Skills e coleções por endereço (GitHub) não existem no modo módulo; as locais seguem.
+      this.modulo
+        ? h("div", { class: "com-botao" }, novaSkill)
+        : h("div", { class: "com-botao" }, novaSkill, novaColecao, this.skills.some((x) => x.url && x.sincronizar) || this.colecoes.length ? sincronizarAgora : null),
       h(
         "div",
         { class: "ajuda" },
         "Na conversa, digite ",
         h("code", {}, "/"),
-        " para escolher uma skill; o agente tamb\u00E9m carrega sozinho quando o assunto bate. O conte\u00FAdo pode ser colado ou vir de um arquivo .md do GitHub.",
+        this.modulo
+          ? " para escolher uma skill; o agente tamb\u00E9m carrega sozinho quando o assunto bate."
+          : " para escolher uma skill; o agente tamb\u00E9m carrega sozinho quando o assunto bate. O conte\u00FAdo pode ser colado ou vir de um arquivo .md do GitHub.",
       ),
     );
 
@@ -1724,14 +1837,16 @@ class App {
       resumos.sabe.textContent = `${qtd2(this.skills.length, "skill", "skills")}${colecoes} \u00B7 mem\u00F3ria ${usarMemoria.checked ? `com ${qtd2(this.memoria.length, "lembran\u00E7a", "lembran\u00E7as")}` : "desligada"}`;
       const ativas = this.regras.filter((r) => r.ativa).length;
       const ligados = this.conectores.filter((c) => c.ativo).length;
-      resumos.pode.textContent = `${ativas ? qtd2(ativas, "regra ativa", "regras ativas") : "sem regras"} \u00B7 ${ligados ? qtd2(ligados, "conector", "conectores") : "sem conector"} \u00B7 ${nomes.checked ? "nomes mascarados" : "nomes vis\u00EDveis"}`;
+      const conectores = this.modulo ? "" : `${ligados ? qtd2(ligados, "conector", "conectores") : "sem conector"} \u00B7 `;
+      resumos.pode.textContent = `${ativas ? qtd2(ativas, "regra ativa", "regras ativas") : "sem regras"} \u00B7 ${conectores}${nomes.checked ? "nomes mascarados" : "nomes vis\u00EDveis"}`;
       const teto = [
         Number(limiteConversa.value) > 0 ? `R$ ${limiteConversa.value}/conversa` : "",
         Number(limiteDia.value) > 0 ? `R$ ${limiteDia.value}/dia` : "",
       ].filter(Boolean);
       resumos.gasto.textContent = `${teto.length ? `teto ${teto.join(" e ")}` : "sem teto"} \u00B7 cache ${usarCache.checked ? "ligado" : "desligado"}`;
       const ativa = this.rotinas.filter((r) => r.ativa).length;
-      resumos.conversas.textContent = `${guardar.checked ? `guarda ${dias.value === "0" ? "sem limite" : `${dias.value} dias`}` : "n\u00E3o guarda"} \u00B7 ${ativa ? qtd2(ativa, "rotina", "rotinas") : "sem rotina"}`;
+      const rotinas = this.modulo ? "" : ` \u00B7 ${ativa ? qtd2(ativa, "rotina", "rotinas") : "sem rotina"}`;
+      resumos.conversas.textContent = `${guardar.checked ? `guarda ${dias.value === "0" ? "sem limite" : `${dias.value} dias`}` : "n\u00E3o guarda"}${rotinas}`;
     };
     atualizarResumos();
     for (const el of [servico, modelo, modeloLivre, nomes, cnpj, usarCache, usarMemoria, guardar, dias, limiteConversa, limiteDia])
@@ -1792,14 +1907,19 @@ class App {
         grupo(
           "Servi\u00E7o de IA",
           resumos.ia,
-          h("div", { class: "campo" }, h("label", {}, "Onde o agente pensa"), servico, ajudaServico),
-          campoUrl,
-          h(
-            "div",
-            { class: "campo" },
-            h("label", {}, "Chave"),
-            h("div", { class: "com-botao" }, chave, verChave),
-            h("div", { class: "ajuda" }, "Fica guardada s\u00F3 neste navegador; o SEI Pro n\u00E3o tem servidor e n\u00E3o v\u00EA a sua chave."),
+          // Modo módulo: o serviço é o do órgão, sem endereço nem chave.
+          this.modulo
+            ? h("div", { class: "campo" }, h("label", {}, "Onde o agente pensa"), h("div", { class: "ajuda" }, LINHA_DO_ORGAO))
+            : h("div", { class: "campo" }, h("label", {}, "Onde o agente pensa"), servico, ajudaServico),
+          this.soNaExtensao(campoUrl),
+          this.soNaExtensao(
+            h(
+              "div",
+              { class: "campo" },
+              h("label", {}, "Chave"),
+              h("div", { class: "com-botao" }, chave, verChave),
+              h("div", { class: "ajuda" }, "Fica guardada s\u00F3 neste navegador; o SEI Pro n\u00E3o tem servidor e n\u00E3o v\u00EA a sua chave."),
+            ),
           ),
           h(
             "div",
@@ -1809,7 +1929,7 @@ class App {
             linhaBuscar,
             listaModelos,
             ajudaModelo,
-            notaCompativel,
+            this.soNaExtensao(notaCompativel),
             h(
               "div",
               { class: "campo-fino" },
@@ -1829,7 +1949,8 @@ class App {
           "O que o agente pode",
           resumos.pode,
           secaoRegras,
-          conectoresUI.elemento,
+          // MCP (e o download que serve aos conectores) não existe no modo módulo.
+          this.soNaExtensao(conectoresUI.elemento),
           h(
             "div",
             { class: "campo" },
@@ -1838,20 +1959,23 @@ class App {
             h("label", { class: "linha-switch" }, cnpj, h("span", {}, "Mascarar tamb\u00E9m CNPJ", h("small", {}, "Empresas; CPF, e-mail e telefone s\u00E3o sempre mascarados."))),
             h("div", { class: "nota" }, icone("escudo", 15), h("span", {}, PRIVACIDADE)),
           ),
-          secaoBaixados({
-            listar: async () => (this.baixados = await listarBaixados()),
-            apagar: async () => {
-              // O clique no botão é o gesto que o navegador exige para pedir a permissão.
-              await pedirPermissaoDeDownloads();
-              const r = await apagarBaixados();
-              this.baixados = [];
-              return r;
-            },
-            permitido: temPermissaoDeDownloads,
-            pedirPermissao: pedirPermissaoDeDownloads,
-          }).elemento,
+          this.soNaExtensao(
+            secaoBaixados({
+              listar: async () => (this.baixados = await listarBaixados()),
+              apagar: async () => {
+                // O clique no botão é o gesto que o navegador exige para pedir a permissão.
+                await pedirPermissaoDeDownloads();
+                const r = await apagarBaixados();
+                this.baixados = [];
+                return r;
+              },
+              permitido: temPermissaoDeDownloads,
+              pedirPermissao: pedirPermissaoDeDownloads,
+            }).elemento,
+          ),
         ),
-        grupo(
+        // Gasto em reais, câmbio e tetos: no modo módulo o consumo é do órgão.
+        this.soNaExtensao(grupo(
           "Gasto",
           resumos.gasto,
           h(
@@ -1882,16 +2006,17 @@ class App {
               ),
             ),
           ),
-        ),
+        )),
         grupo(
-          "Conversas e rotinas",
+          this.modulo ? "Conversas" : "Conversas e rotinas",
           resumos.conversas,
           h(
             "div",
             { class: "campo" },
             h("label", { class: "linha-switch" }, guardar, h("span", {}, "Guardar as conversas neste navegador", h("small", {}, "Para reler e exportar depois, pelo rel\u00F3gio no topo do painel."))),
             h("div", { class: "com-botao" }, h("span", { class: "ajuda" }, "Apagar depois de"), dias),
-            h(
+            // A sincronia pela conta do navegador (chave, conectores, skills do GitHub) é da extensão.
+            this.soNaExtensao(h(
               "div",
               { class: "nota" },
               icone("baixar", 15),
@@ -1900,7 +2025,7 @@ class App {
                 {},
                 "A configura\u00E7\u00E3o do agente acompanha a sua conta do navegador: instru\u00E7\u00F5es, regras, rotinas, mem\u00F3ria, conectores e fluxos aparecem nos seus outros computadores. Ficam S\u00D3 aqui a chave do servi\u00E7o de IA, os tokens dos conectores, o texto das skills coladas \u00E0 m\u00E3o (as do GitHub viajam pelo endere\u00E7o) e as conversas. Se o backup em arquivo estiver ligado, tudo isso vai para o arquivo (a chave e os tokens s\u00F3 se voc\u00EA marcar essa op\u00E7\u00E3o).",
               ),
-            ),
+            )),
             h(
               "div",
               { class: "nota" },
@@ -1912,7 +2037,7 @@ class App {
               ),
             ),
           ),
-          secaoRotinasEl,
+          this.soNaExtensao(secaoRotinasEl),
         ),
         secaoArquivoEl ? grupo("Backup em arquivo", h("small", {}, "Opcional"), secaoArquivoEl) : null,
         h("div", { class: "nota atencao rodape-modal" }, icone("alerta", 15), h("span", {}, RESPONSABILIDADE)),
@@ -1945,7 +2070,7 @@ class App {
       const m = campoModeloEhSelect(svc, catalogoCompativel, modeloOutro)
         ? modelo.value || modeloAtual || SERVICOS[svc].modeloPadrao || MODELO_PADRAO
         : modeloLivre.value.trim();
-      if (!k) return erro("Informe a chave.");
+      if (!k && !this.modulo) return erro("Informe a chave.");
       if (comp && !/^https?:\/\//.test(endereco)) return erro("Informe o endere\u00E7o do servi\u00E7o (come\u00E7ando com https://).");
       if (!m) return erro(comp ? "Informe o nome do modelo no servi\u00E7o." : "Escolha o modelo.");
       const numeroDe = (e: HTMLInputElement, nome: string, min: number, max: number): number | undefined | null => {
@@ -1980,8 +2105,9 @@ class App {
       salvar.disabled = true;
       status.className = "status";
       status.textContent = "Conferindo...";
-      if (!catalogo && !(await autorizarEndereco(endereco))) return erro("O navegador n\u00E3o autorizou o agente a falar com esse endere\u00E7o.");
-      const mudou = k !== this.config.chave || svc !== this.config.servico || enderecoLivre !== this.config.url;
+      // Módulo: sem endereço a autorizar e sem chave (nem crédito) a conferir.
+      if (!catalogo && !this.modulo && !(await autorizarEndereco(endereco))) return erro("O navegador n\u00E3o autorizou o agente a falar com esse endere\u00E7o.");
+      const mudou = !this.modulo && (k !== this.config.chave || svc !== this.config.servico || enderecoLivre !== this.config.url);
       if (mudou) {
         const r = await conferirChave({ chave: k, servico: svc, url: endereco }).catch(() => ({ ok: false }));
         if (!r.ok) return erro(catalogo ? "A chave n\u00E3o foi aceita pelo OpenRouter." : `O ${SERVICOS[svc].nome.replace(/ \(.*\)$/, "")} n\u00E3o aceitou a chave${comp ? " (ou o endere\u00E7o est\u00E1 errado)" : ""}.`);
@@ -2020,7 +2146,7 @@ class App {
    */
   private async rodarRotinas(): Promise<void> {
     const pendentes = vencidas(this.rotinas);
-    if (!pendentes.length || !this.config.chave) return;
+    if (this.modulo || !pendentes.length || !this.config.chave) return;
     if (this.motor?.ocupado || this.rotinaEmCurso) return;
     for (let i = 0; i < 20 && !this.ponte.atual(); i += 1) await new Promise((r) => setTimeout(r, 1000));
     if (!this.ponte.atual()) return;
@@ -2086,6 +2212,7 @@ class App {
         this.adicionar({ tipo: "agente", texto: resultado });
       } else {
         this.motor ??= this.criarMotor();
+        this.contador.anotarModelo(this.config.modelo);
         await this.motor.enviar(pedido, parar.signal);
         resultado = this.ultimoTextoDoAgente();
       }
@@ -2220,8 +2347,11 @@ class App {
    * principal: [PESSOA_1] precisa ser a mesma pessoa nos dois lados.
    */
   private async delegar(tarefa: string, sinal: AbortSignal): Promise<string> {
-    const soLeitura = [...TOOLS_SEI, ...toolsMotor(this.skills)].filter((t) => t.efeito === "leitura" || t.nome === "skill_ler");
+    // `ver_imagem` fica de fora: o auxiliar não tem como pedir permissão ao usuário.
+    const soLeitura = [...TOOLS_SEI, ...toolsMotor(this.skills)].filter((t) => (t.efeito === "leitura" || t.nome === "skill_ler") && !TOOLS_FORA_DO_AUXILIAR.includes(t.nome));
     let resposta = "";
+    const fonte = this.contador.fonte();
+    this.contador.anotarModelo(this.config.modeloAuxiliar || this.config.modelo);
     const auxiliar = new Motor({
       // O auxiliar faz trabalho mecânico (abrir, extrair, resumir): quando o
       // usuário aponta um modelo mais barato, é aqui que ele entra.
@@ -2243,7 +2373,8 @@ class App {
 Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\u00E3o fala com o usu\u00E1rio.
 - S\u00F3 tem ferramentas de leitura. N\u00E3o prometa nem planeje escrita.
 - N\u00E3o pergunte nada: se faltar informa\u00E7\u00E3o, diga o que faltou na resposta.
-- Responda em UMA mensagem final, completa e objetiva, com os n\u00FAmeros (n\u00BA SEI, protocolo) que embasam cada afirma\u00E7\u00E3o. Quem vai ler \u00E9 outro agente, n\u00E3o uma pessoa.`,
+- Responda em UMA mensagem final, completa e objetiva, com os n\u00FAmeros (n\u00BA SEI, protocolo) que embasam cada afirma\u00E7\u00E3o. Quem vai ler \u00E9 outro agente, n\u00E3o uma pessoa.
+${INSTRUCAO_FIGURAS_AUXILIAR}`,
       tela: async (s2) => ({ ...((await this.ponte.executar("tela", {}, s2)) as TelaAtual), editores: this.ponte.editores() }),
       ui: {
         texto: (d) => (resposta += d),
@@ -2258,8 +2389,8 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
         perguntar: async () => "Sem resposta: responda com o que conseguiu apurar.",
         tarefas: () => undefined,
         uso: (u) => {
-          // O gasto do auxiliar é gasto da conversa: soma no mesmo contador.
-          this.uso = { entrada: this.uso.entrada + u.entrada, saida: this.uso.saida + u.saida, custo: this.uso.custo + u.custo, cache: (this.uso.cache ?? 0) + (u.cache ?? 0) };
+          // O gasto do auxiliar é gasto da conversa: entra no mesmo contador.
+          fonte(u);
           this.mostrarUso();
         },
         aviso: () => undefined,
@@ -2315,7 +2446,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
    * endereço — pedir permissão exige um clique, e aqui não há nenhum.
    */
   private async sincronizarSkills(forcar = false): Promise<string[]> {
-    if (!this.skills.some((s) => s.url && s.sincronizar)) return [];
+    if (this.modulo || !this.skills.some((s) => s.url && s.sincronizar)) return [];
     // Sem pedir permissão: o GitHub responde com CORS liberado, e pedir
     // permissão fora de um clique trava esperando um diálogo que ninguém vê.
     // Se o endereço do usuário não liberar, a falha vira `erroSync` na lista.
@@ -2337,7 +2468,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
    */
   private async sincronizarColecoes(forcar = false): Promise<string> {
     const alvos = this.colecoes.filter((c) => c.sincronizar || forcar);
-    if (!alvos.length) return "";
+    if (this.modulo || !alvos.length) return "";
     const agora = Date.now();
     const partes: string[] = [];
     let mexeu = false;
@@ -2612,13 +2743,16 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
         h("div", { class: "campo" }, h("label", {}, "Nome"), nome),
         h("div", { class: "campo" }, h("label", {}, "Atalho"), h("div", { class: "com-botao" }, h("span", { class: "ajuda" }, "/"), slug), h("div", { class: "ajuda" }, "\u00C9 assim que voc\u00EA chama a skill na conversa: digite / e escolha na lista.")),
         h("div", { class: "campo" }, h("label", {}, "Quando usar"), descricao, h("div", { class: "ajuda" }, "Uma linha. O agente l\u00EA isto para decidir sozinho se a skill serve ao pedido.")),
-        h(
-          "div",
-          { class: "campo" },
-          h("label", {}, "Arquivo no GitHub (opcional)"),
-          h("div", { class: "com-botao" }, url, buscar),
-          h("div", { class: "ajuda" }, "Link do arquivo .md em reposit\u00F3rio p\u00FAblico. O conte\u00FAdo \u00E9 copiado para c\u00E1, e \u00E9 esse texto que o agente usa."),
-          linhaSync,
+        // Skill por endereço não existe no modo módulo: só o texto colado.
+        this.soNaExtensao(
+          h(
+            "div",
+            { class: "campo" },
+            h("label", {}, "Arquivo no GitHub (opcional)"),
+            h("div", { class: "com-botao" }, url, buscar),
+            h("div", { class: "ajuda" }, "Link do arquivo .md em reposit\u00F3rio p\u00FAblico. O conte\u00FAdo \u00E9 copiado para c\u00E1, e \u00E9 esse texto que o agente usa."),
+            linhaSync,
+          ),
         ),
         h("div", { class: "campo" }, h("label", {}, "Conte\u00FAdo"), texto, h("div", { class: "ajuda" }, `Texto ou markdown, at\u00E9 ${LIMITE_SKILL.toLocaleString("pt-BR")} caracteres. Vale escrever como se fosse uma instru\u00E7\u00E3o para um colega novo.`)),
       ],
@@ -2685,7 +2819,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
           await chrome.storage.local.set({ [CHAVE_MIGRADO]: Date.now() });
         }
         const cfg = await aplicarConfigDoSync(this.config);
-        if (cfg.mudou) this.config = cfg.config;
+        if (cfg.mudou) this.config = this.comModo(cfg.config);
       });
     } catch {
       /* sem sincronização (Firefox sem conta, API ausente): segue só com o local */
@@ -2697,7 +2831,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
 
   /** Salva a configuração e refaz o motor mantendo a conversa e os pseudônimos. */
   private async aplicarConfig(nova: Config): Promise<void> {
-    this.config = nova;
+    this.config = this.comModo(nova);
     await chrome.storage.local.set({ [CHAVE_CONFIG]: this.config });
     // A configuração acompanha a conta do navegador; a chave do serviço, não.
     void espelharConfig(this.config);
@@ -2713,7 +2847,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
     this.motor?.parar();
     const historico = this.motor?.mensagens() ?? [];
     this.motor = this.criarMotor(Pseudonimos.importar(this.privacidade.exportar(), { nomes: this.config.nomes, cnpj: this.config.cnpj }));
-    if (historico.length) this.motor.restaurar([...historico], this.uso);
+    if (historico.length) this.motor.restaurar([...historico]);
   }
 
   // ------------------------------------------------------------- conversa
@@ -2724,6 +2858,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
    * pelo usuário, e o estado guardado ontem não diz nada sobre hoje.
    */
   private async retestarConectoresLocais(): Promise<void> {
+    if (this.modulo) return;
     const antes = this.conectores;
     const depois = await retestarLocais(antes).catch(() => antes);
     // Só o que o teste mudou, sobre a lista de AGORA: o usuário pode ter
@@ -2746,6 +2881,8 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
    * chamado, criar uma página) — não é leitura inofensiva como as do SEI.
    */
   private toolsDeConectores(): ReturnType<typeof toolsMcp> {
+    // Modo módulo: sem MCP, nenhuma ferramenta de conector vai ao modelo.
+    if (this.modulo) return [];
     return toolsMcp({
       arquivos: () => this.baixados.map((b) => b.caminho),
       baixados: () => this.baixados,
@@ -2765,14 +2902,17 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
         ...TOOLS_SEI,
         ...toolsMotor(this.skills),
         ...this.toolsDeConectores(),
-        // Fora do agente auxiliar e das rotinas: grava no disco do usuário.
-        ...toolsBaixar({ salvar: (a) => salvarNoDisco(a), registrar: async (b) => void (this.baixados = await registrarBaixado(b)) }),
+        // Fora do agente auxiliar e das rotinas: grava no disco do usuário. Serve aos
+        // conectores MCP (o caminho vai em `mcp_chamar`): no modo módulo, fora.
+        ...(this.modulo ? [] : toolsBaixar({ salvar: (a) => salvarNoDisco(a), registrar: async (b) => void (this.baixados = await registrarBaixado(b)) })),
       ]),
       ui: this.interfaceMotor(),
       privacidade: this.privacidade,
       sei: (op, args, sinal) => (op === "editores" ? Promise.resolve(this.ponte.editores()) : this.ponte.executar(op, args, sinal)),
-      sistema: (tela, nonce) => promptSistema(tela, new Date(), this.config.instrucoes, this.skills, blocoDeMemoria(this.memoria), linhasDeConectores(this.conectores), nonce),
+      sistema: (tela, nonce) => promptSistema(tela, new Date(), this.config.instrucoes, this.skills, blocoDeMemoria(this.memoria), linhasDeConectores(this.modulo ? [] : this.conectores), nonce),
       delegar: (tarefa, sinal) => this.delegar(tarefa, sinal),
+      // Só a conversa principal vê figuras: é ela que mostra o cartão ao usuário.
+      imagens: this.servicoDeImagens(),
       lembrar: (fato) => this.lembrar(fato),
       regras: (passos) => {
         const v = avaliarRegras(this.regras, passos);
@@ -2790,20 +2930,35 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
       this.adicionar({ tipo: "aviso", texto: "Aguarde a leitura do PDF terminar (ou cancele) antes de enviar." });
       return;
     }
+    // Módulo: o modelo precisa ser da lista do órgão antes do primeiro pedido.
+    // Enquanto ela chega o motor ainda não está ocupado: um segundo Enter ou
+    // clique nessa espera não manda o mesmo pedido de novo.
+    if (this.modulo) {
+      if (this.esperandoOrgao) return;
+      this.esperandoOrgao = true;
+      try {
+        await this.orgaoPronto;
+        if (!this.orgao.modelos && !this.orgao.semIA) await this.carregarOrgao();
+      } finally {
+        this.esperandoOrgao = false;
+      }
+    }
     if (this.motorDesatualizado) this.refazerMotor();
-    if (!this.config.chave) {
-      this.abrirConfig(true);
+    if (!this.temIA()) {
+      if (this.modulo) this.adicionar({ tipo: "aviso", texto: MSG_SEM_IA_NO_ORGAO });
+      else this.abrirConfig(true);
       return;
     }
     this.elEntrada.value = "";
     this.elEntrada.style.height = "auto";
     const emReais = (d: number) => d * (this.cambio?.valor ?? 5.5);
-    const veredito = cabeMaisUma(this.config.limites, emReais(this.uso.custo), await gastoDeHoje());
-    if (!veredito.permite) {
+    // No módulo não há teto em reais (nem câmbio): o consumo é do órgão.
+    const veredito = this.modulo ? null : cabeMaisUma(this.config.limites, emReais(this.uso.custo), await gastoDeHoje());
+    if (veredito && !veredito.permite) {
       this.adicionar({ tipo: "aviso", texto: veredito.motivo });
       return;
     }
-    if (veredito.aviso) this.adicionar({ tipo: "aviso", texto: veredito.aviso });
+    if (veredito?.aviso) this.adicionar({ tipo: "aviso", texto: veredito.aviso });
     const custoAntes = this.uso.custo;
     const comecou = Date.now();
     this.ultimaResposta = null;
@@ -2811,6 +2966,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
     // recebido de terceiro pode trazer instrução escondida igual a uma
     // petição. Vai varrido e dentro do envelope da conversa.
     this.motor ??= this.criarMotor();
+    this.contador.anotarModelo(this.config.modelo);
     let comAnexo = t;
     if (this.anexo) {
       const varrido = varrer(aplicarModo(this.anexo).texto);
@@ -2832,14 +2988,16 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
       this.pensar(true);
       await promessa;
     } catch (e) {
-      this.adicionar({ tipo: "erro", texto: (e as Error).message, diagnostico: await this.diagnosticoDoErro((e as Error).message, e) });
+      // Sessão do SEI caída (módulo): recado próprio, sem o diagnóstico de erro do provedor.
+      if (e instanceof ErroSessaoSei) this.adicionar({ tipo: "erro", texto: e.message });
+      else this.adicionar({ tipo: "erro", texto: (e as Error).message, diagnostico: await this.diagnosticoDoErro((e as Error).message, e) });
     } finally {
       this.pensar(false);
       this.carimbarRodada(Date.now() - comecou);
       this.estadoEnvio();
       // O teto do dia conta o que ESTA rodada custou, já em reais.
       const gasto = this.uso.custo - custoAntes;
-      if (gasto > 0) await somarGastoDoDia(emReais(gasto));
+      if (gasto > 0 && !this.modulo) await somarGastoDoDia(emReais(gasto));
       await this.salvarSessao();
     }
   }
@@ -2864,7 +3022,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
     this.idConversa = crypto.randomUUID();
     this.arquivada = null;
     this.transcricao = [];
-    this.uso = { entrada: 0, saida: 0, custo: 0 };
+    this.contador.recomecar();
     this.tarefas = [];
     await chrome.storage.session?.remove(CHAVE_SESSAO).catch(() => undefined);
     this.redesenhar();
@@ -2898,10 +3056,13 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
       .map((x) => ({ nome: x.nome as string, ok: x.estado !== "falha", ...(x.estado === "falha" && x.detalhe ? { erro: x.detalhe } : {}) }));
     // "Failed to fetch" tanto é falta de rede quanto falta de autorização ao
     // endereço do serviço; conferir aqui separa os dois para quem for ajudar.
-    const alvo = enderecoDoServico(this.config.servico, this.config.url);
-    const acessoAoServico = await chrome.permissions
-      .contains({ origins: [`${new URL(alvo).origin}/*`] })
-      .catch(() => undefined);
+    // Órgão: o repasse é da mesma origem do SEI, não há permissão de host a conferir.
+    const alvo = this.config.servico === "orgao" ? "" : enderecoDoServico(this.config.servico, this.config.url);
+    const acessoAoServico = alvo
+      ? await chrome.permissions
+          .contains({ origins: [`${new URL(alvo).origin}/*`] })
+          .catch(() => undefined)
+      : undefined;
     return montarDiagnostico({
       mensagem,
       ...(acessoAoServico === undefined ? {} : { acessoAoServico }),
@@ -2984,7 +3145,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
       marca(52),
       h("h2", {}, "O que fa\u00E7o no SEI por voc\u00EA?"),
       h("p", {}, "Consulto processos e documentos, altero sigilo em lote, crio e escrevo documentos, marco, anoto e atribuo processos."),
-      this.config.chave
+      this.temIA()
         ? h(
             "div",
             { class: "sugestoes" },
@@ -2997,7 +3158,9 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
               ),
             ),
           )
-        : h("button", { class: "primario", onclick: () => this.abrirConfig(true) }, "Configurar a chave do OpenRouter"),
+        : this.modulo
+          ? h("div", { class: "nota atencao" }, icone("alerta", 15), h("span", {}, MSG_SEM_IA_NO_ORGAO))
+          : h("button", { class: "primario", onclick: () => this.abrirConfig(true) }, "Configurar a chave do OpenRouter"),
       h("div", { class: "nota" }, icone("escudo", 15), h("span", {}, PRIVACIDADE_CURTA)),
       h("div", { class: "nota atencao" }, icone("alerta", 15), h("span", {}, RESPONSABILIDADE)),
     );
@@ -3015,6 +3178,8 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
   // ------------------------------------------------------------- interface do motor
 
   private interfaceMotor(): InterfaceMotor {
+    // Cada motor principal é uma fonte nova: recriá-lo não apaga o que o anterior gastou.
+    const fonte = this.contador.fonte();
     return {
       aprovarExterno: (p) => cartaoExterno(p, (op) => this.abrirModal(op)),
       aprovarTransferencia: (p) => cartaoTransferencia(p, (op) => this.abrirModal(op)),
@@ -3095,13 +3260,15 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
       },
       progressoPlano: () => undefined,
       consentir: (tipo, detalhe) => this.cartaoConsentimento(tipo, detalhe),
+      // Rotina roda sem ninguém olhando: imagem nenhuma sai sem o clique do usuário.
+      consentirImagem: (img, o) => (this.rotinaEmCurso ? Promise.resolve("nao" as const) : this.cartaoImagem(img, o)),
       perguntar: (pergunta, opcoes) => this.cartaoPergunta(pergunta, opcoes),
       tarefas: (lista) => {
         this.tarefas = lista;
         this.desenharTarefas();
       },
       uso: (u) => {
-        this.uso = u;
+        fonte(u);
         this.mostrarUso();
       },
       aviso: (t) => (this.fecharBolha(), void this.adicionar({ tipo: "aviso", texto: t })),
@@ -3278,6 +3445,111 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
     });
   }
 
+  /** Miniatura da figura antes de ela ir ao serviço de IA (`ver_imagem`). */
+  private cartaoImagem(img: ImagemPronta, o: { restrito: boolean; sinal?: AbortSignal }): Promise<"esta" | "todas" | "nao"> {
+    this.fecharBolha();
+    this.pensar(false);
+    return new Promise((resolver) => {
+      const cartao = h(
+        "div",
+        { class: "cartao consentimento imagem" },
+        h("div", { class: "cartao-topo" }, h("span", { class: "badge" }, icone("alerta", 15)), h("h4", {}, "Enviar imagem ao servi\u00E7o de IA")),
+        h("div", { class: "sub" }, img.descricao),
+        h("img", { class: "miniatura", src: img.dataUrl, alt: `Miniatura: ${img.descricao}` }),
+        h("div", {}, "A imagem vai ao servi\u00E7o de IA como est\u00E1: dados pessoais nela n\u00E3o s\u00E3o mascarados."),
+      );
+      let decidido = false;
+      const decidir = (r: "esta" | "todas" | "nao") => {
+        if (decidido) return;
+        decidido = true;
+        const texto = r === "nao" ? "Imagem n\u00E3o enviada." : r === "todas" ? "Imagens desta conversa liberadas." : "Imagem enviada.";
+        this.encerrarCartao(cartao, ".acoes", texto, r !== "nao");
+        resolver(r);
+      };
+      cartao.append(
+        h(
+          "div",
+          { class: "acoes" },
+          h("button", { class: "primario", onclick: () => decidir("esta") }, "Enviar esta imagem"),
+          // Documento restrito pergunta a cada imagem: o cartão nem oferece "todas".
+          ...(o.restrito ? [] : [h("button", { onclick: () => decidir("todas") }, "Enviar as imagens desta conversa")]),
+          h("button", { onclick: () => decidir("nao") }, "N\u00E3o enviar"),
+        ),
+      );
+      o.sinal?.addEventListener(
+        "abort",
+        () => {
+          if (decidido) return;
+          decidido = true;
+          this.encerrarCartao(cartao, ".acoes", "Cancelado.", false);
+          resolver("nao");
+        },
+        { once: true },
+      );
+      this.elConversa.append(cartao);
+      this.rolar();
+    });
+  }
+
+  /**
+   * Recorte e visão para o `ver_imagem`. O modelo que olha sai de
+   * `modeloDeVisao`; o gasto entra no contador da conversa como fonte própria.
+   */
+  private servicoDeImagens(): ServicoDeImagens {
+    const escolher = async () => {
+      const aux = this.config.modeloAuxiliar?.trim() || undefined;
+      const principal = this.config.modelo || MODELO_PADRAO;
+      const [ea, ep] = await Promise.all([
+        aux ? aceitaImagem({ servico: this.config.servico, modelo: aux }) : Promise.resolve(null),
+        aceitaImagem({ servico: this.config.servico, modelo: principal }),
+      ]);
+      return modeloDeVisao({ modelo: this.config.modelo, ...(aux ? { modeloAuxiliar: aux } : {}) }, ea, ep);
+    };
+    const olhar = async (modelo: string, img: ImagemPronta, pedido: string, sinal: AbortSignal): Promise<string> => {
+      const fonte = this.contador.fonte();
+      const provedor = criarProvedor({ servico: this.config.servico, url: this.config.url, chave: this.config.chave, modelo, ajustes: this.config.ajustes, cache: false });
+      const r = await provedor.conversar(
+        {
+          mensagens: [
+            { role: "system", content: PROMPT_VISAO },
+            { role: "user", content: [{ type: "text", text: pedido }, { type: "image_url", image_url: { url: img.dataUrl } }] },
+          ],
+          tools: [],
+        },
+        sinal,
+        () => undefined,
+      );
+      this.contador.anotarModelo(provedor.modelo);
+      if (r.uso) {
+        fonte(r.uso);
+        this.mostrarUso();
+      }
+      return r.texto.trim() || "O modelo n\u00E3o descreveu a imagem.";
+    };
+    return {
+      // Rotina roda sem ninguém olhando: nem a permissão "desta conversa" vale.
+      semUsuario: () => Boolean(this.rotinaEmCurso),
+      enxerga: async () => (await escolher()).enxerga,
+      preparar: (conteudo, figura, rotulo) => prepararImagem(conteudo, figura, rotulo),
+      descrever: async (img, pedido, sinal) => {
+        const e = await escolher();
+        try {
+          return await olhar(e.primeiro, img, pedido, sinal);
+        } catch (erro) {
+          // Serviço sem catálogo: o auxiliar recusou a imagem; o principal tenta uma vez.
+          if (e.reserva && erro instanceof ErroProvedor && ehErroDeImagem(erro.status, erro.corpo, e.primeiro)) {
+            try {
+              return await olhar(e.reserva, img, pedido, sinal);
+            } catch (deNovo) {
+              throw traduzirErroDeVisao(deNovo, e.reserva);
+            }
+          }
+          throw traduzirErroDeVisao(erro, e.primeiro);
+        }
+      },
+    };
+  }
+
   private cartaoPergunta(pergunta: string, opcoes: string[]): Promise<string> {
     this.fecharBolha();
     this.pensar(false);
@@ -3335,6 +3607,9 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
         quando: Date.now(),
         host: this.ponte.atual()?.host,
         uso: this.uso,
+        modelos: this.contador.modelos,
+        // A cotação do dia da conversa: a lista mostra em reais o que se pagou então.
+        ...(this.config.reais && this.cambio ? { cotacao: this.cambio.valor } : {}),
         mensagens: this.transcricao.filter((i) => i.tipo === "usuario" || i.tipo === "agente").length,
         itens: this.transcricao,
       })
@@ -3345,7 +3620,7 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
   private async salvarSessao(): Promise<void> {
     await this.guardarConversa();
     if (!this.motor) return;
-    const dados = { historico: this.motor.mensagens(), transcricao: this.transcricao, uso: this.uso, pseudonimos: this.privacidade.exportar(), tarefas: this.tarefas };
+    const dados = { historico: this.motor.mensagens(), transcricao: this.transcricao, uso: this.uso, modelos: this.contador.modelos, pseudonimos: this.privacidade.exportar(), tarefas: this.tarefas };
     // storage.session não existe em navegadores antigos (Firefox < 115): a conversa só não sobrevive à recarga.
     await chrome.storage.session?.set({ [CHAVE_SESSAO]: dados }).catch(() => undefined);
   }
@@ -3353,13 +3628,13 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
   private async restaurarSessao(): Promise<void> {
     const bruto: Record<string, unknown> = (await chrome.storage.session?.get(CHAVE_SESSAO).catch(() => ({}))) ?? {};
     const d = bruto[CHAVE_SESSAO] as
-      | { historico: Mensagem[]; transcricao: Item[]; uso: Uso; pseudonimos: ReturnType<Pseudonimos["exportar"]>; tarefas: Tarefa[] }
+      | { historico: Mensagem[]; transcricao: Item[]; uso: Uso; modelos?: string[]; pseudonimos: ReturnType<Pseudonimos["exportar"]>; tarefas: Tarefa[] }
       | undefined;
     if (!d || !this.motor || this.transcricao.length) return;
     this.motor = this.criarMotor(Pseudonimos.importar(d.pseudonimos, { nomes: this.config.nomes, cnpj: this.config.cnpj }));
-    this.motor.restaurar(d.historico, d.uso);
+    this.motor.restaurar(d.historico);
     this.transcricao = d.transcricao.map((i) => (i.tipo === "tool" && i.estado === "rodando" ? { ...i, estado: "falha", detalhe: "interrompido" } : i));
-    this.uso = d.uso;
+    this.contador.recomecar(d.uso, d.modelos);
     this.tarefas = d.tarefas ?? [];
   }
 
@@ -3368,5 +3643,5 @@ Voc\u00EA \u00E9 um AUXILIAR: recebeu uma tarefa de leitura de outro agente e n\
 const app = new App();
 // Diagnóstico: acessível só no console desta página da extensão (o SEI não a enxerga).
 Object.defineProperty(window, "agenteIA", { value: app });
-Object.defineProperty(window, "agenteIADiag", { value: { extrairTextoPdf, historico, inversaDe, markdown } });
+Object.defineProperty(window, "agenteIADiag", { value: { extrairTextoPdf, historico, inversaDe, markdown, prepararImagem } });
 void app.iniciar();

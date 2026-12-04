@@ -1,4 +1,55 @@
 const loadFunctionsPro = true;
+// Modulo SEI Pro: quando o modulo (instalado no servidor do SEI) esta na pagina, a copia da extensao (mundo isolado) cede.
+// Mesma funcao de init_all.js (modulo-sei/tests/verificar-sfp.ts confere). Sem a meta do modulo, nada muda.
+function sproCedeAoModulo() {
+    var meta = document.head ? document.head.querySelector(':scope > meta') : null;
+    if (!meta || meta.getAttribute('name') !== 'seipro-modulo') return false;
+    return typeof window.SEIPRO_MODULO === 'undefined';
+}
+// Chrome com o evento "unload" desativado (Permissions-Policy): o jQuery do SEI (3.7) registra um "unload" na janela do
+// iframe toda vez que a consulta alterna entre o documento da pagina e o de um iframe, o que o SEI Pro faz o tempo todo
+// (arvore, visualizacao, atividades) e enche o console de "Permissions policy violation: unload is not allowed".
+// Aqui so se descarta esse registro especifico (handler minusculo que apenas chama uma funcao, o `setDocument` do jQuery);
+// "unload" de qualquer outro codigo, inclusive do proprio SEI, segue intacto.
+if (!sproCedeAoModulo()) { (function silenciarUnloadDoJqueryPro() {
+    var ehHandlerDoJquery = function (fn) {
+        try { return /^function\s*\w*\s*\(\s*\)\s*\{\s*\w+\(\s*\)\s*;?\s*\}$/.test(Function.prototype.toString.call(fn)); } catch (e) { return false; }
+    };
+    var tratarJanela = function (win, nivel) {
+        try {
+            if (!win || nivel > 3) { return; }
+            if (!win.__sproUnloadJquery && typeof win.addEventListener === 'function') {
+                var original = win.addEventListener;
+                win.addEventListener = function (tipo, fn) {
+                    if (tipo === 'unload' && typeof fn === 'function' && ehHandlerDoJquery(fn)) { return; }
+                    return original.apply(this, arguments);
+                };
+                win.__sproUnloadJquery = true;
+                // iframes que carregam depois, dentro desta janela
+                win.document.addEventListener('load', function (ev) {
+                    var t = ev.target;
+                    if (t && (t.tagName === 'IFRAME' || t.tagName === 'FRAME')) { tratarJanela(t.contentWindow, nivel + 1); }
+                }, true);
+            }
+            var frames = win.document.querySelectorAll('iframe, frame');
+            for (var i = 0; i < frames.length; i++) { tratarJanela(frames[i].contentWindow, nivel + 1); }
+        } catch (e) { /* iframe de outra origem: nao se aplica */ }
+    };
+    try {
+        tratarJanela(window, 0);
+        if (window.__sproUnloadJqueryObs) { return; }
+        window.__sproUnloadJqueryObs = true;
+        new MutationObserver(function (mutacoes) {
+            // so quando entra um iframe: a pagina do SEI muda o tempo todo e o resto nao interessa
+            var novoFrame = mutacoes.some(function (m) {
+                return Array.prototype.some.call(m.addedNodes, function (n) {
+                    return n.nodeType === 1 && (n.tagName === 'IFRAME' || n.tagName === 'FRAME' || (n.querySelector && n.querySelector('iframe, frame')));
+                });
+            });
+            if (novoFrame) { tratarJanela(window, 0); }
+        }).observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) { /* sem DOM ainda */ }
+})(); }
 var dadosProcessoPro = {};
 var dadosProjetosObj = [];
 var dadosEtapasObj = [];
@@ -26,18 +77,16 @@ var andamentoPaginacaoTemp = [];
 var dataDocs = [];
 var filesystem = null;
 var FileError = null;
-var fileSystemPro = false;
-var fileSystemContentPro = false;
 var delayCrash = false;
 var isProcUrgente = false;
-var isNewSEI = getIsNewSEI();
+var isNewSEI = sproCedeAoModulo() ? false : getIsNewSEI(); // getIsNewSEI grava em optionsPro: na copia que cede nao grava nada
 // As globais abaixo (isSEI_5, divComandos, ifrVisualizacao_, targetIframeVisualizacao_...) dependem da
 // versao do SEI guardada no sessionStorage, que so era gravada pelo initSeiPro do Controle de Processos.
 // Numa aba que abre o processo sem passar por ele (link colado, favorito, pesquisa em aba nova), a versao
 // ainda nao existia e as globais congelavam no valor do SEI 3: no SEI 4.1 a arvore ficava sem "Dividir em
 // duas linhas" e sem os paineis de dados do processo. O logo da barra do sistema traz a versao no title
 // (SEI 3, 4 e 5): quando ele esta na pagina, grava a versao antes de calcular as globais.
-if (!getSeiVersionPro() && $('img[title*="Sistema Eletr\u00F4nico de Informa\u00E7\u00F5es - Vers\u00E3o"]').length) setSeiVersionPro();
+if (!sproCedeAoModulo()) { if (!getSeiVersionPro() && $('img[title*="Sistema Eletr\u00F4nico de Informa\u00E7\u00F5es - Vers\u00E3o"]').length) setSeiVersionPro(); }
 var isSEI_5 = isNewSEI && getSeiVersionPro() && compareVersionNumbers(getSeiVersionPro(),'5') >= 0 ? true : false;
 const lnkInfraUnidade = $('#lnkInfraUnidade').attr('onclick');
 const infra_unidade_atual = lnkInfraUnidade ? getParamsUrlPro(lnkInfraUnidade.split("'")[1]).infra_unidade_atual : null;
@@ -125,7 +174,7 @@ function getHtmlJanelaProcessoPro(html, elemento) {
             if (!elemento || elemento.ownerDocument !== ifrInterno.contentDocument) { return html; }
         } catch (e) { return html; }
     }
-    return String(html).replace(/\bparent\.(?!getJanelaProcessoPro\()/g, 'parent.getJanelaProcessoPro().');
+    return reescreverParentPro(html);
 }
 // Na tela do processo este arquivo roda em DUAS copias: a do manifest (content script, mundo
 // isolado) e a do $.getScript de init_all.js (mundo da pagina). Cada uma liga os proprios handlers
@@ -171,7 +220,7 @@ function restaurarBotaoJqueryUIPro(jq) {
         }
     } catch (e) {}
 }
-restaurarBotaoJqueryUIPro(window.jQuery);
+if (!sproCedeAoModulo()) { restaurarBotaoJqueryUIPro(window.jQuery); }
 // Mais de uma instalacao do SEI Pro ativa no navegador (ex.: o SEI Pro Lab da Chrome Web Store e uma copia carregada
 // sem compactacao, ou uma versao institucional). As copias disputam os mesmos nomes no mundo da pagina e o mesmo
 // sessionStorage ('new_extension'), o que gera falhas dificeis de diagnosticar: icones que nao carregam, "Identifier
@@ -305,7 +354,7 @@ function mostrarAlertaCopiasSeiPro(copias) {
     });
     barra.appendChild(fechar);
 }
-initAlertaCopiasSeiPro();
+if (!sproCedeAoModulo()) { initAlertaCopiasSeiPro(); }
 // Janela auxiliar: pop-up nomeado que o SEI ou o SEI Pro abrem por infraAbrirJanela/window.open (janelaEditor_*,
 // janelaAssinatura e as de selecao do SEI 3.x, 'Pesquisa de Processos' do SEI Pro...). Nela as funcoes de tela
 // cheia (rolagem infinita, substituir selecao, URL amigavel, painel da arvore...) ficam desligadas. O teste era so
@@ -480,14 +529,6 @@ function loginsEquivalentesPro(a, b) {
 var userSEI = getLoginSEIPro();
     userSEI = (userSEI) ? userSEI.login : false;
 
-// var CLIENT_ID_PRO = _G() ? _G().CLIENT_ID_PRO : false;
-// var API_KEY_PRO = _G() ? _G().API_KEY_PRO : false;
-// var spreadsheetIdProjetos_Pro = _G() ? _G().spreadsheetIdProjetos_Pro : false;
-// var spreadsheetIdFormularios_Pro = _G() ? _G().spreadsheetIdFormularios_Pro : false;
-// var spreadsheetIdSyncProcessos_Pro = _G() ? _G().spreadsheetIdSyncProcessos_Pro : false;
-var CLIENT_ID_PRO = false;
-var API_KEY_PRO = false;
-
 var sortListSaved = (typeof localStorageRestorePro('tablesorter-savesort') !== 'undefined' && localStorageRestorePro('tablesorter-savesort') !== null) ? localStorageRestorePro('tablesorter-savesort')[window.location.pathname] : false;
 
 var iconSeiPro = URL_SPRO + 'icons/menu/seipro.png';
@@ -495,7 +536,7 @@ var listIconsFontAwesome = ["ad","address-book","address-card","adjust","air-fre
 var invisibleCharacters = /[\0-\x1F\x7F-\x9F\xAD\u0378\u0379\u037F-\u0383\u038B\u038D\u03A2\u0528-\u0530\u0557\u0558\u0560\u0588\u058B-\u058E\u0590\u05C8-\u05CF\u05EB-\u05EF\u05F5-\u0605\u061C\u061D\u06DD\u070E\u070F\u074B\u074C\u07B2-\u07BF\u07FB-\u07FF\u082E\u082F\u083F\u085C\u085D\u085F-\u089F\u08A1\u08AD-\u08E3\u08FF\u0978\u0980\u0984\u098D\u098E\u0991\u0992\u09A9\u09B1\u09B3-\u09B5\u09BA\u09BB\u09C5\u09C6\u09C9\u09CA\u09CF-\u09D6\u09D8-\u09DB\u09DE\u09E4\u09E5\u09FC-\u0A00\u0A04\u0A0B-\u0A0E\u0A11\u0A12\u0A29\u0A31\u0A34\u0A37\u0A3A\u0A3B\u0A3D\u0A43-\u0A46\u0A49\u0A4A\u0A4E-\u0A50\u0A52-\u0A58\u0A5D\u0A5F-\u0A65\u0A76-\u0A80\u0A84\u0A8E\u0A92\u0AA9\u0AB1\u0AB4\u0ABA\u0ABB\u0AC6\u0ACA\u0ACE\u0ACF\u0AD1-\u0ADF\u0AE4\u0AE5\u0AF2-\u0B00\u0B04\u0B0D\u0B0E\u0B11\u0B12\u0B29\u0B31\u0B34\u0B3A\u0B3B\u0B45\u0B46\u0B49\u0B4A\u0B4E-\u0B55\u0B58-\u0B5B\u0B5E\u0B64\u0B65\u0B78-\u0B81\u0B84\u0B8B-\u0B8D\u0B91\u0B96-\u0B98\u0B9B\u0B9D\u0BA0-\u0BA2\u0BA5-\u0BA7\u0BAB-\u0BAD\u0BBA-\u0BBD\u0BC3-\u0BC5\u0BC9\u0BCE\u0BCF\u0BD1-\u0BD6\u0BD8-\u0BE5\u0BFB-\u0C00\u0C04\u0C0D\u0C11\u0C29\u0C34\u0C3A-\u0C3C\u0C45\u0C49\u0C4E-\u0C54\u0C57\u0C5A-\u0C5F\u0C64\u0C65\u0C70-\u0C77\u0C80\u0C81\u0C84\u0C8D\u0C91\u0CA9\u0CB4\u0CBA\u0CBB\u0CC5\u0CC9\u0CCE-\u0CD4\u0CD7-\u0CDD\u0CDF\u0CE4\u0CE5\u0CF0\u0CF3-\u0D01\u0D04\u0D0D\u0D11\u0D3B\u0D3C\u0D45\u0D49\u0D4F-\u0D56\u0D58-\u0D5F\u0D64\u0D65\u0D76-\u0D78\u0D80\u0D81\u0D84\u0D97-\u0D99\u0DB2\u0DBC\u0DBE\u0DBF\u0DC7-\u0DC9\u0DCB-\u0DCE\u0DD5\u0DD7\u0DE0-\u0DF1\u0DF5-\u0E00\u0E3B-\u0E3E\u0E5C-\u0E80\u0E83\u0E85\u0E86\u0E89\u0E8B\u0E8C\u0E8E-\u0E93\u0E98\u0EA0\u0EA4\u0EA6\u0EA8\u0EA9\u0EAC\u0EBA\u0EBE\u0EBF\u0EC5\u0EC7\u0ECE\u0ECF\u0EDA\u0EDB\u0EE0-\u0EFF\u0F48\u0F6D-\u0F70\u0F98\u0FBD\u0FCD\u0FDB-\u0FFF\u10C6\u10C8-\u10CC\u10CE\u10CF\u1249\u124E\u124F\u1257\u1259\u125E\u125F\u1289\u128E\u128F\u12B1\u12B6\u12B7\u12BF\u12C1\u12C6\u12C7\u12D7\u1311\u1316\u1317\u135B\u135C\u137D-\u137F\u139A-\u139F\u13F5-\u13FF\u169D-\u169F\u16F1-\u16FF\u170D\u1715-\u171F\u1737-\u173F\u1754-\u175F\u176D\u1771\u1774-\u177F\u17DE\u17DF\u17EA-\u17EF\u17FA-\u17FF\u180F\u181A-\u181F\u1878-\u187F\u18AB-\u18AF\u18F6-\u18FF\u191D-\u191F\u192C-\u192F\u193C-\u193F\u1941-\u1943\u196E\u196F\u1975-\u197F\u19AC-\u19AF\u19CA-\u19CF\u19DB-\u19DD\u1A1C\u1A1D\u1A5F\u1A7D\u1A7E\u1A8A-\u1A8F\u1A9A-\u1A9F\u1AAE-\u1AFF\u1B4C-\u1B4F\u1B7D-\u1B7F\u1BF4-\u1BFB\u1C38-\u1C3A\u1C4A-\u1C4C\u1C80-\u1CBF\u1CC8-\u1CCF\u1CF7-\u1CFF\u1DE7-\u1DFB\u1F16\u1F17\u1F1E\u1F1F\u1F46\u1F47\u1F4E\u1F4F\u1F58\u1F5A\u1F5C\u1F5E\u1F7E\u1F7F\u1FB5\u1FC5\u1FD4\u1FD5\u1FDC\u1FF0\u1FF1\u1FF5\u1FFF\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2072\u2073\u208F\u209D-\u209F\u20BB-\u20CF\u20F1-\u20FF\u218A-\u218F\u23F4-\u23FF\u2427-\u243F\u244B-\u245F\u2700\u2B4D-\u2B4F\u2B5A-\u2BFF\u2C2F\u2C5F\u2CF4-\u2CF8\u2D26\u2D28-\u2D2C\u2D2E\u2D2F\u2D68-\u2D6E\u2D71-\u2D7E\u2D97-\u2D9F\u2DA7\u2DAF\u2DB7\u2DBF\u2DC7\u2DCF\u2DD7\u2DDF\u2E3C-\u2E7F\u2E9A\u2EF4-\u2EFF\u2FD6-\u2FEF\u2FFC-\u2FFF\u3040\u3097\u3098\u3100-\u3104\u312E-\u3130\u318F\u31BB-\u31BF\u31E4-\u31EF\u321F\u32FF\u4DB6-\u4DBF\u9FCD-\u9FFF\uA48D-\uA48F\uA4C7-\uA4CF\uA62C-\uA63F\uA698-\uA69E\uA6F8-\uA6FF\uA78F\uA794-\uA79F\uA7AB-\uA7F7\uA82C-\uA82F\uA83A-\uA83F\uA878-\uA87F\uA8C5-\uA8CD\uA8DA-\uA8DF\uA8FC-\uA8FF\uA954-\uA95E\uA97D-\uA97F\uA9CE\uA9DA-\uA9DD\uA9E0-\uA9FF\uAA37-\uAA3F\uAA4E\uAA4F\uAA5A\uAA5B\uAA7C-\uAA7F\uAAC3-\uAADA\uAAF7-\uAB00\uAB07\uAB08\uAB0F\uAB10\uAB17-\uAB1F\uAB27\uAB2F-\uABBF\uABEE\uABEF\uABFA-\uABFF\uD7A4-\uD7AF\uD7C7-\uD7CA\uD7FC-\uF8FF\uFA6E\uFA6F\uFADA-\uFAFF\uFB07-\uFB12\uFB18-\uFB1C\uFB37\uFB3D\uFB3F\uFB42\uFB45\uFBC2-\uFBD2\uFD40-\uFD4F\uFD90\uFD91\uFDC8-\uFDEF\uFDFE\uFDFF\uFE1A-\uFE1F\uFE27-\uFE2F\uFE53\uFE67\uFE6C-\uFE6F\uFE75\uFEFD-\uFF00\uFFBF-\uFFC1\uFFC8\uFFC9\uFFD0\uFFD1\uFFD8\uFFD9\uFFDD-\uFFDF\uFFE7\uFFEF-\uFFFB\uFFFE\uFFFF]/g;
 
 var html_initContentPro = '<div class="sheetsUpdate seiProForm" id="sheetsCompleteEtapaForm" style="display:none"></div>';
-if ( $('#sheetsCompleteEtapaForm').length == 0 ) { $(isNewSEI ? '#divInfraBarraSistemaPadrao' : '#divInfraBarraSistema').append(html_initContentPro) }
+if (!sproCedeAoModulo()) { if ( $('#sheetsCompleteEtapaForm').length == 0 ) { $(isNewSEI ? '#divInfraBarraSistemaPadrao' : '#divInfraBarraSistema').append(html_initContentPro) } }
 
 function setSeiVersionPro() {
     var version = $('img[title*="Sistema Eletr\u00F4nico de Informa\u00E7\u00F5es - Vers\u00E3o"]').attr('title');
@@ -533,14 +574,44 @@ function compareVersionNumbers(v1, v2){
     return 0;
 }
 
-/* function _G() { // get  Session Google Name Space
-    var _return = localStorage.getItem('SEIPro_google_projetos');
-        _return = (_return === null) ? localStorage.getItem('SEIPro_google_processos') : _return;
-        _return = (_return === null) ? localStorage.getItem('SEIPro_google_formularios') : _return;
-        _return = (_return === null) ? false : _return;
+// Tabela de equivalentes ASCII usada por quem grava texto no SEI (marcador, nome de documento enviado por arrastar).
+// Veio do sei-pro-proc-lote.js, que saiu (o Processos em lote agora e o modulo TS): os chamadores seguem aqui.
+/**
+ * O SEI recebe o formulario em ISO-8859-1 e o SEI Pro serializa com escape(),
+ * que transforma o que nao cabe em latin-1 num %uXXXX que o PHP nao decodifica:
+ * o caractere entra no processo como o texto literal "%u2014". Como as
+ * especificacoes normalmente sao coladas do Word ou do Excel -- que trocam
+ * hifen por travessao e aspas retas por curvas -- isso aconteceria o tempo
+ * todo. Comprovado no SEI 4.1.5: "Teste travessao (travessao) aqui" gravou
+ * "Teste travessao %u2014 aqui".
+ */
+var PROCLOTE_TROCAS = {
+    '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2014': '-', '\u2015': '-', '\u2212': '-',
+    '\u2018': "'", '\u2019': "'", '\u201A': "'", '\u201B': "'", '\u2032': "'",
+    '\u201C': '"', '\u201D': '"', '\u201E': '"', '\u201F': '"', '\u2033': '"',
+    '\u2026': '...', '\u2022': '-', '\u00A0': ' ', '\u2007': ' ', '\u2008': ' ',
+    '\u2009': ' ', '\u200A': ' ', '\u202F': ' ', '\u200B': '', '\uFEFF': '',
+    '\u20AC': 'EUR', '\u2122': '(TM)', '\u2190': '<-', '\u2192': '->', '\u2264': '<=', '\u2265': '>='
+};
 
-    return _return ? JSON.parse(_return) : false;
-} */
+/** Deixa o texto inteiro representavel em ISO-8859-1, sem perder sentido. */
+var procLote_paraLatin1 = (texto) => {
+    return String((texto === null || typeof texto === 'undefined') ? '' : texto)
+        .normalize('NFC')
+        .replace(/[\s\S]/g, (c) => {
+            // A tabela vem ANTES do atalho de latin-1 de proposito: o espaco
+            // nao separavel (U+00A0) cabe em latin-1, mas colado do Word ele
+            // quebra a busca no SEI -- "Contrato 123" nao acha "Contrato\u00A0123".
+            if (Object.prototype.hasOwnProperty.call(PROCLOTE_TROCAS, c)) return PROCLOTE_TROCAS[c];
+            if (c.charCodeAt(0) < 256) return c;
+            // ultimo recurso: tira o acento e fica com a letra base
+            const base = c.normalize('NFD').replace(/[\u0300-\u036F]/g, '');
+            for (let i = 0; i < base.length; i++) {
+                if (base.charCodeAt(i) > 255) return '';
+            }
+            return base;
+        });
+};
 function _P() { // get  Session Name Space
     return JSON.parse(sessionStorage.getItem('new_extension'));
 }
@@ -586,25 +657,51 @@ function erroPro(msg, detalhe) {
     try { console.error('[SEIPro] ' + msg, detalhe === undefined ? '' : detalhe); } catch (e) {}
 }
 
-// Sanitiza um fragmento respeitando o contexto de parsing que ele exige.
-function sanitizarFragmentoPro(html, doc) {
+// A mesma configuracao, devolvendo um DocumentFragment: o portao insere NOS, e nenhuma linha daqui
+// atribui innerHTML (o web-ext lint acusava "caixa.innerHTML = limpo" mesmo com o resultado do DOMPurify).
+var SEIPRO_PURIFY_FRAGMENTO = (function () {
+    var c = {};
+    for (var k in SEIPRO_PURIFY_CONFIG) {
+        if (Object.prototype.hasOwnProperty.call(SEIPRO_PURIFY_CONFIG, k)) c[k] = SEIPRO_PURIFY_CONFIG[k];
+    }
+    c.RETURN_DOM_FRAGMENT = true;
+    return c;
+})();
+
+// Sanitiza um fragmento respeitando o contexto de parsing que ele exige, e o devolve como
+// DocumentFragment do documento de destino.
+function fragmentoLimpoPro(html, doc) {
     doc = doc || document;
-    if (html === null || html === undefined) return '';
-    var texto = String(html);
+    var texto = (html === null || html === undefined) ? '' : String(html);
     var achadoTag = /^\s*<\s*([a-zA-Z][\w-]*)/.exec(texto);
     var tag = achadoTag ? achadoTag[1].toLowerCase() : '';
     var abre = ENVELOPES_PRO[tag];
-    if (!abre) return DOMPurify.sanitize(texto, SEIPRO_PURIFY_CONFIG);
-    // '<table><tr>' -> '</tr></table>'
-    var fecha = abre.match(/[a-z]+/g).reverse().map(function (t) { return '</' + t + '>'; }).join('');
-    var limpo = DOMPurify.sanitize(abre + texto + fecha, SEIPRO_PURIFY_CONFIG);
+    var frag;
+    if (!abre) {
+        frag = DOMPurify.sanitize(texto, SEIPRO_PURIFY_FRAGMENTO);
+    } else {
+        // '<table><tr>' -> '</tr></table>'
+        var fecha = abre.match(/[a-z]+/g).reverse().map(function (t) { return '</' + t + '>'; }).join('');
+        var envolto = DOMPurify.sanitize(abre + texto + fecha, SEIPRO_PURIFY_FRAGMENTO);
+        frag = (envolto.ownerDocument || document).createDocumentFragment();
+        // O parser insere <tbody> sozinho, entao a profundidade do desembrulho nao e fixa:
+        // acha-se o primeiro elemento da tag original e levam-se os filhos do pai dele.
+        var achado = envolto.querySelector(tag);
+        if (achado && achado.parentNode) {
+            var pai = achado.parentNode;
+            while (pai.firstChild) frag.appendChild(pai.firstChild);
+        }
+    }
+    return (frag.ownerDocument === doc) ? frag : doc.importNode(frag, true);
+}
+
+// O mesmo resultado em texto (testes e quem precise da marcacao limpa): so LE innerHTML.
+function sanitizarFragmentoPro(html, doc) {
+    doc = doc || document;
+    if (html === null || html === undefined) return '';
     var caixa = doc.createElement('div');
-    caixa.innerHTML = limpo;
-    // O parser insere <tbody> sozinho, entao a profundidade do desembrulho nao e fixa:
-    // acha-se o primeiro elemento da tag original e devolve-se o conteudo do pai dele.
-    var achado = caixa.querySelector(tag);
-    if (!achado || !achado.parentNode) return '';
-    return achado.parentNode.innerHTML;
+    caixa.appendChild(fragmentoLimpoPro(html, doc));
+    return caixa.innerHTML;
 }
 
 // Insere HTML com sanitizacao. E o unico caminho permitido: o verificador
@@ -612,7 +709,8 @@ function sanitizarFragmentoPro(html, doc) {
 // Devolve o jQuery do alvo, como .html()/.append()/.after(), para ser drop-in.
 function htmlPro(alvo, html, modo) {
     var $alvo = (alvo && alvo.jquery) ? alvo : $(alvo);
-    if (!$alvo.length) { avisarPro('htmlPro: alvo inexistente', alvo); return $alvo; }
+    // Colecao jQuery vazia e o idioma normal do jQuery (sem efeito); so o seletor em texto avisa.
+    if (!$alvo.length) { if (typeof alvo === 'string') avisarPro('htmlPro: alvo inexistente', alvo); return $alvo; }
     var doc = $alvo[0].ownerDocument || document;
     var texto = (html === null || html === undefined) ? '' : String(html);
     var limpo;
@@ -620,9 +718,13 @@ function htmlPro(alvo, html, modo) {
         // O purify entra por $.getScript, de forma assincrona. Cair para HTML cru aqui
         // derrotaria o proposito do portao, entao texto puro passa e marcacao nao.
         if (/[<&]/.test(texto)) { avisarPro('htmlPro: DOMPurify ausente, insercao abortada', texto.slice(0, 80)); return $alvo; }
-        limpo = texto;
+        limpo = doc.createTextNode(texto);
     } else {
-        limpo = sanitizarFragmentoPro(texto, doc);
+        // Fragmento que COMECA com <style>, <script>, <iframe>... some inteiro e sem passar pelo
+        // DOMPurify.removed: o parser o manda para o <head> antes de o sanitizador olhar.
+        if (/^\s*<(style|script|iframe|link|meta|object|embed)\b/i.test(texto)) avisarPro('htmlPro: fragmento comeca com uma tag que nunca sobrevive ao portao -- construir por DOM API', texto.slice(0, 60));
+        limpo = fragmentoLimpoPro(texto, doc);
+        relatarRemocoesPro();
     }
     switch (modo || 'html') {
         case 'append':  $alvo.append(limpo); break;
@@ -630,7 +732,7 @@ function htmlPro(alvo, html, modo) {
         case 'before':  $alvo.before(limpo); break;
         case 'after':   $alvo.after(limpo); break;
         case 'replace': $alvo.replaceWith(limpo); break;
-        default:        $alvo.html(limpo);
+        default:        $alvo.empty().append(limpo);
     }
     if (typeof installActionsPro === 'function' && !installActionsPro(doc)) cobrarDespachantePro(doc);
     return $alvo;
@@ -671,19 +773,57 @@ function estiloPro(alvo, chave, css, opcoes) {
     return el;
 }
 
+// <iframe> por DOM API: o portao corta <iframe> de qualquer fragmento (com ou sem tag por fora).
+function iframePro(atributos, doc) {
+    var el = (doc || document).createElement('iframe');
+    for (var k in atributos) {
+        if (Object.prototype.hasOwnProperty.call(atributos, k)) el.setAttribute(k, String(atributos[k]));
+    }
+    return el;
+}
+
+// O que o velho "textarea.innerHTML = s; return textarea.value" fazia, sem innerHTML: entidades
+// decodificadas e tags mantidas como TEXTO (o conteudo do <textarea> e RCDATA), num documento inerte.
+// O "\n" depois da abertura existe porque o parser descarta a primeira quebra de linha do textarea.
+function decodificarEntidadesPro(s) {
+    var texto = (s === null || s === undefined) ? '' : String(s);
+    var doc = new DOMParser().parseFromString('<textarea>\n' + texto.replace(/<\/textarea/gi, '&lt;/textarea') + '</textarea>', 'text/html');
+    var t = doc.querySelector('textarea');
+    return t ? t.value : '';
+}
+
 // Eventos que podem carregar acao em data-spro-<evento>.
 // Quanto se espera pela copia da pagina antes de reclamar que o documento ficou sem
 // despachante. E generoso de proposito: a copia da pagina entra por $.getScript, assincrono.
 var ATRASO_AVISO_DESPACHANTE_PRO = 4000;
 
 var EVENTOS_ACAO_PRO = ['click', 'change', 'input', 'blur', 'focus', 'keyup', 'keydown',
-    'keypress', 'submit', 'dblclick', 'contextmenu', 'paste', 'mouseenter', 'mouseleave'];
+    'keypress', 'submit', 'dblclick', 'contextmenu', 'paste', 'mouseenter', 'mouseleave',
+    'mouseover', 'mouseout'];
 
 // Resolve "fn", "parent.fn" ou "top.a.b" andando no objeto. Sem eval, sem new Function.
 // Devolve tambem o dono, para que a chamada preserve o 'this' que o onclick tinha:
 // "parent.fn(x)" chamava com this = parent, e "fn(x)" com this = window.
+// No SEI 4.1 o formulario do processo fica num iframe ANINHADO (ifrVisualizacao dentro de
+// ifrConteudoVisualizacao): "parent.fn" a partir dali cai numa janela sem as funcoes do SEI Pro.
+// O onclick inline dependia de getHtmlJanelaProcessoPro reescrever o HTML; aqui o resolvedor sobe
+// de janela sozinho, ate o topo, quando nao acha o nome onde o elemento esta. A janela do proprio
+// elemento vem primeiro: funcao local sempre ganha.
 function resolverAcaoPro(nome, win) {
     if (!/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(String(nome))) return null;
+    var janela = win;
+    for (var degrau = 0; janela && degrau < 6; degrau++) {
+        var achado = resolverAcaoNaJanelaPro(nome, janela);
+        if (achado) return achado;
+        var pai = null;
+        try { pai = janela.parent; } catch (e) { pai = null; }
+        if (!pai || pai === janela) break;
+        janela = pai;
+    }
+    return null;
+}
+
+function resolverAcaoNaJanelaPro(nome, win) {
     var partes = String(nome).split('.');
     var dono = win, atual = win;
     for (var i = 0; i < partes.length; i++) {
@@ -737,7 +877,9 @@ function mostrarTipPro(el) {
         if (el.hasAttribute('data-spro-tip-el')) {
             if (typeof win._infraTooltipMostrar === 'function') win._infraTooltipMostrar(el, texto);
         } else if (typeof win.infraTooltipMostrar === 'function') {
-            win.infraTooltipMostrar(texto);
+            var titulo = el.getAttribute('data-spro-tip-titulo');
+            if (titulo !== null) win.infraTooltipMostrar(texto, titulo);
+            else win.infraTooltipMostrar(texto);
         }
     } catch (e) {}
 }
@@ -785,9 +927,20 @@ function installActionsPro(doc) {
         (function (evento) {
             var atributo = 'data-spro-' + evento;
             $doc.on(evento + '.sproAcoes', '[' + atributo + ']', function (e) {
+                if (evento === 'click' && this.hasAttribute('data-spro-captura')) return;
                 dispararAcaoPro(this, e, atributo);
             });
         })(EVENTOS_ACAO_PRO[i]);
+    }
+    // Acao que precisa PARAR a propagacao nao pode esperar a delegacao: quando o clique chega ao
+    // documento, quem escuta num ancestral ja agiu -- o Dropzone, por exemplo, ja abriu o seletor
+    // de arquivos. O onclick inline rodava no proprio alvo, antes disso. data-spro-captura liga a
+    // acao na fase de CAPTURA do documento, que vem antes de todos.
+    if (doc.addEventListener) {
+        doc.addEventListener('click', function (ev) {
+            var el = (ev.target && ev.target.closest) ? ev.target.closest('[data-spro-click][data-spro-captura]') : null;
+            if (el) dispararAcaoPro(el, ev, 'data-spro-click');
+        }, true);
     }
     $doc.on('mouseover.sproAcoes', '[data-spro-tip]', function () { mostrarTipPro(this); });
     $doc.on('mouseout.sproAcoes', '[data-spro-tip]', function () { ocultarTipPro(this); });
@@ -797,9 +950,9 @@ function installActionsPro(doc) {
 
 // O despachante do documento principal sobe junto com o arquivo, para que marcacao
 // inserida pela copia isolada tambem encontre quem a atenda.
-if (typeof isCopiaIsoladaPro === 'function' && !isCopiaIsoladaPro()) {
+if (!sproCedeAoModulo()) { if (typeof isCopiaIsoladaPro === 'function' && !isCopiaIsoladaPro()) {
     try { installActionsPro(document); } catch (e) {}
-}
+} }
 
 // Varre o DOM e diz se todo data-spro-* aponta para funcao que existe. E o que substitui
 // "clicar em tudo para ver se ligou": roda no console da pagina depois de abrir cada tela.
@@ -883,7 +1036,21 @@ function reescreverDocumentoPro(alvo, html, modo) {
         case 'replace': $alvo.replaceWith(texto); break;
         default:        $alvo.html(texto);
     }
+    // Acao data-spro-* que entra no documento (balao do link, revisao): no CK4 o corpo e um iframe, e o
+    // despachante tem de existir NAQUELE documento -- como o htmlPro faz.
+    if (/data-spro-/.test(texto) && typeof installActionsPro === 'function') {
+        var docDestino = $alvo[0].nodeType === 9 ? $alvo[0] : ($alvo[0].ownerDocument || document);
+        // Documento inerte (DOMParser, sem janela) nao recebe despachante: o HTML dele e serializado de volta.
+        if (docDestino.defaultView && !installActionsPro(docDestino)) cobrarDespachantePro(docDestino);
+    }
     return $alvo;
+}
+
+// Texto qualquer (data, nome vindo do SEI) pronto para um atributo entre aspas duplas: sem isto um
+// apostrofo, aspas ou "<" no dado fechava o atributo ou a tag.
+function atributoPro(v) {
+    var s = (v === null || v === undefined) ? '' : String(v);
+    return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&#39;');
 }
 
 // Monta o valor de data-spro-args a partir dos argumentos, ja escapado para caber num
@@ -900,6 +1067,100 @@ function argsPro() {
     return json.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
                .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&#39;');
 }
+// Atributo removido nao deixa rastro: foi assim que o selo de prazo da janela de prescricoes
+// perdeu o tooltip na 2.2.2 sem que teste, verificador ou validacao ao vivo notassem. O DOMPurify
+// guarda em DOMPurify.removed o que tirou na ULTIMA chamada; aqui isso vira aviso no console, uma
+// vez por assinatura, para que a validacao ao vivo enxergue a perda.
+var REMOCOES_RELATADAS_PRO = {};
+function relatarRemocoesPro() {
+    var lista = (typeof DOMPurify !== 'undefined' && DOMPurify && DOMPurify.removed) ? DOMPurify.removed : [];
+    for (var i = 0; i < lista.length; i++) {
+        var r = lista[i], assinatura = null;
+        if (r.attribute && /^on/i.test(r.attribute.name)) {
+            var de = '?';
+            if (r.from && r.from.tagName) {
+                var classe = r.from.getAttribute ? (r.from.getAttribute('class') || '') : '';
+                de = r.from.tagName.toLowerCase() + (classe ? '.' + classe.split(/\s+/)[0] : '');
+            }
+            assinatura = 'handler inline removido: ' + r.attribute.name + ' em <' + de + '> = ' + String(r.attribute.value).slice(0, 60);
+        } else if (r.element && r.element.nodeType === 1 && /^(script|style|iframe|object|embed|link)$/i.test(r.element.tagName)) {
+            assinatura = 'elemento removido: <' + r.element.tagName.toLowerCase() + '>';
+        }
+        if (assinatura && !REMOCOES_RELATADAS_PRO[assinatura]) {
+            REMOCOES_RELATADAS_PRO[assinatura] = true;
+            avisarPro('htmlPro: ' + assinatura);
+        }
+    }
+}
+
+// Insercao SEM sanitizar, com prazo de validade. Existe so para HTML que vem de funcao de arquivo
+// ainda nao convertido e que ainda monta on*= (o getDatesPreview, por exemplo): o portao arrancaria
+// o handler, e o usuario perderia tooltip e clique sem nenhum erro. O motivo e obrigatorio e tem
+// formato fixo -- 'plano-3: <produtor>' --, porque o check-dom-injection conta estes usos: o plano 3
+// so termina com ZERO deles, e a extensao so vai a AMO depois disso. Instala o despachante no
+// documento de destino, que pode ser um iframe sem copia propria do sei-functions-pro.js.
+function htmlCruPro(alvo, html, modo, motivo) {
+    var $alvo = (alvo && alvo.jquery) ? alvo : $(alvo);
+    if (!/^plano-3: [\w$.]+$/.test(String(motivo))) avisarPro('htmlCruPro sem motivo no formato "plano-3: <produtor>"', motivo);
+    if (!$alvo.length) { if (typeof alvo === 'string') avisarPro('htmlCruPro: alvo inexistente', alvo); return $alvo; }
+    reescreverDocumentoPro($alvo, html, modo);
+    if (typeof installActionsPro === 'function') installActionsPro($alvo[0].ownerDocument || document);
+    return $alvo;
+}
+
+// Parse SO PARA LER. $(html) parseia no documento VIVO: um <img src=x onerror=...> que venha na
+// resposta do servidor dispara ali mesmo, antes de qualquer insercao. O DOMParser devolve um
+// documento inerte, sem contexto de navegacao: nada carrega, nada executa. Devolve os mesmos nos
+// de topo que o $(html) devolvia -- o jQuery descarta as tags html/head/body e poe o conteudo das
+// duas no mesmo nivel --, entao .find(), .filter(), .hasClass() e .html() respondem igual.
+// Cuidado ao MOVER um desses nos para a pagina com .append(): o jQuery executa <script> que
+// encontrar ao inserir.
+function lerHtmlPro(html) {
+    var texto = (html === null || html === undefined) ? '' : String(html);
+    var ini = texto.indexOf('<'), fim = texto.lastIndexOf('>');
+    if (ini < 0 || fim < ini) return $([]);
+    var doc = new DOMParser().parseFromString(texto.slice(ini, fim + 1), 'text/html');
+    var nos = Array.prototype.slice.call(doc.head.childNodes).concat(Array.prototype.slice.call(doc.body.childNodes));
+    return $(nos);
+}
+
+// O valor que um token SOLTO teria dentro de um onclick: onclick="fn(482)" passava o numero 482,
+// e onclick="fn(true)" o booleano. Montado por concatenacao ('fn('+id+')'), o token so existia como
+// texto; argsPro(id) passaria a string "482" e um === com numero quebraria em silencio.
+function literalInlinePro(v) {
+    if (typeof v !== 'string') return v;
+    var s = v.replace(/^\s+|\s+$/g, '');
+    if (/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return Number(s);
+    if (s === 'true') return true;
+    if (s === 'false') return false;
+    if (s === 'null') return null;
+    if (s === 'undefined') return undefined;
+    return v;
+}
+
+// onkeypress="if (event.which == 13) { $(this).closest('.ui-dialog').find('.confirm.ui-button').trigger('click') }"
+// aparecia igual em varios arquivos: Enter no campo confirma o dialogo.
+function confirmarDialogoNoEnterPro(el, ev) {
+    var tecla = ev ? (ev.which || ev.keyCode) : 0;
+    if (tecla == 13) $(el).closest('.ui-dialog').find('.confirm.ui-button').trigger('click');
+}
+
+// onclick="$(this).closest('span').remove()" e variantes: remove o ancestral indicado.
+function removerAncestralPro(el, seletor) {
+    $(el).closest(seletor).remove();
+}
+
+// getHtmlJanelaProcessoPro troca "parent." por "parent.getJanelaProcessoPro()." no HTML que vai
+// para o iframe aninhado do SEI 4.1, para o onclick inline alcancar as funcoes do SEI Pro. Dentro
+// de um data-spro-*, a troca produziria um nome com parenteses, que o despachante recusa -- e la
+// nem e preciso, porque resolverAcaoPro sobe de janela sozinho. A troca so atinge o que esta FORA
+// dos atributos data-spro-*.
+function reescreverParentPro(html) {
+    return String(html).replace(/(data-spro-[a-z-]+="[^"]*")|\bparent\.(?!getJanelaProcessoPro\()/g, function (m, atributo) {
+        return atributo ? atributo : 'parent.getJanelaProcessoPro().';
+    });
+}
+
 // === FIM SEI PRO DOM ===
 
 // FUNÇÃO PARA NORMALIZAR HTML (remover espaços e quebras de linha extras)
@@ -1069,7 +1330,7 @@ function calcFilterResume(table) {
         var avg = (sum/total.length) || 0;
         var result = (data.resumemod == 'avg') ? avg.toFixed(2)+' <sup>[MED]</sup>' : sum.toFixed(2)+' <sup>[TOTAL]</sup>';
             result = (data.resumemod == 'dist') ? dist+' <sup>[DIST]</sup>' : result;
-        $(this).html(result);
+        htmlPro($(this), result);
     })
 }
 function checkProcessoSigiloso(content = $('html')) {
@@ -1165,8 +1426,7 @@ function insertFontIcon(elementTo, target = $('html')) {
             href: initUrlExtension("css/fontawesome.pro.min.css") 
         }).appendTo(target.find(elementTo));
         
-        var htmlStyleFont = '<style type="text/css" data-style="seipro-fonticon" data-index="1">'+
-                            '    @font-face {\n'+
+        var cssFont = '    @font-face {\n'+
                             '       font-family: "Font Awesome 5 Pro";\n'+
                             '       font-style: normal;\n'+
                             '       font-weight: 900;\n'+
@@ -1199,12 +1459,31 @@ function insertFontIcon(elementTo, target = $('html')) {
                             '       src: url('+pathExtension+'webfonts/pro/fa-duotone-900.eot) !important;\n'+
                             '       src: url('+pathExtension+'webfonts/pro/fa-duotone-900.eot?#iefix) format(\"embedded-opentype\"), url('+pathExtension+'webfonts/pro/fa-duotone-900.woff2) format("woff2"), url('+pathExtension+'webfonts/pro/fa-duotone-900.woff) format("woff"), url('+pathExtension+'webfonts/pro/fa-duotone-900.ttf) format("truetype"), url('+pathExtension+'webfonts/pro/fa-duotone-900.svg#fontawesome) format("svg") !important; }\n'+
                             '   }\n'
-                            : '')
-                            '</style>';
-        target.find('head').append(htmlStyleFont);
+                            : '');
+        estiloPro(target.find('head'), 'seipro-fonticon', cssFont, { indice: 1 });
     }
     if (localStorage.getItem('seiSlim_editor')) {
         $('body').addClass('seiSlim seiSlim_parent seiSlim_view');
+        // Tema escuro: o CSS escuro da barra e do documento depende de body.dark-mode (que o Estilo Avancado novo nao poe).
+        if (localStorage.getItem('darkModePro') || document.documentElement.getAttribute('data-spro-tema') === 'escuro') { $('body').addClass('dark-mode'); }
+        if (target && target[0] === document.documentElement) { setAccentToolbarEditorPro(target); }
+    }
+}
+// Cor de destaque da barra do editor (Estilo Avancado): segue a paleta escolhida em "Cor personalizada".
+function setAccentToolbarEditorPro(target) {
+    try {
+        var base = (typeof getOptionsPro === 'function' && getOptionsPro('colorSlimPro')) ? getOptionsPro('colorSlimPro') : '#1f2a44';
+        if (!/^#[0-9a-f]{6}$/i.test(base)) { base = '#1f2a44'; }
+        var texto = (getBrightnessColor(base) > 125) ? '#2a3042' : '#ffffff';
+        var css = ':root, html, body {\n'
+                + '  --spro-accent: ' + base + ';\n'
+                + '  --spro-accent-text: ' + texto + ';\n'
+                + '  --spro-accent-soft: ' + addAlpha(base, 0.14) + ';\n'
+                + '  --spro-accent-shadow: ' + addAlpha(base, 0.35) + ';\n'
+                + '}';
+        estiloPro((target && target.length) ? target.find('head') : $('head'), 'seipro-accent-editor', css);
+    } catch (e) {
+        if (typeof avisarPro === 'function') { avisarPro('setAccentToolbarEditorPro', e); }
     }
 }
 function numberToLetter(number) {
@@ -1297,10 +1576,10 @@ function goToTextInDoc(pesquisaTexto) {
         urlDoc = (urlDoc.indexOf('#') !== -1) ? urlDoc.split('#')[0] : urlDoc;
         ifrArvoreHtml.attr('src', urlDoc+'#:~:text='+encodeURIComponent(pesquisaTexto));
 }
-String.prototype.repeat = function( num )
+if (!sproCedeAoModulo()) { String.prototype.repeat = function( num )
 {
     return new Array( num + 1 ).join( this );
-}
+} }
 function extractEmails(text) {
     return text.match(/([a-zA-Z0-9._+-]+@[a-zA-Z0-9._-]+\.[a-zA-Z0-9._-]+)/gi);
 }
@@ -1405,9 +1684,9 @@ function extractAllTextBetweenQuotes(str){
     : [str];
 }
 function appendDebugReport() {
-    var htmlIconDebug = '<i onclick="dialogDebugScreen()" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'Notificar bug\')" class="fas fa-bug brancoColor iconDebugScreen" style="float: right;font-size: 16pt;margin-left:15px;cursor: pointer;animation: 2s ease 0s infinite normal none running whitepulser;border-radius: 50%;"></i>';
+    var htmlIconDebug = '<i data-spro-click="dialogDebugScreen" data-spro-args="'+argsPro()+'" data-spro-tip="Notificar bug" class="fas fa-bug brancoColor iconDebugScreen" style="float: right;font-size: 16pt;margin-left:15px;cursor: pointer;animation: 2s ease 0s infinite normal none running whitepulser;border-radius: 50%;"></i>';
     $('.iconDebugScreen').remove();
-    $('div[data-ref="infraAcaoBarraSistema"]').prepend(htmlIconDebug);
+    htmlPro($('div[data-ref="infraAcaoBarraSistema"]'), htmlIconDebug, 'prepend');
 }
 function userTyped(this_) {
     $(this_).data('user-typed', ($(this_).val().trim() == '' ? false : true));
@@ -1476,7 +1755,7 @@ function repareStickColumnsSortable(elemTable, refresh = false) {
 
     var tableHeader = elemTable.find('thead tr.tableHeader').not('.headerStick');
         tableHeader.show().find('.fa-arrows-alt-h').remove();
-        tableHeader.find('th.tablesorter-header').not('.sorter-false').find('.tablesorter-header-inner').append('<i class="fas fa-arrows-alt-h" style="float: right;right: 20px;position: absolute;"></i>');
+        htmlPro(tableHeader.find('th.tablesorter-header').not('.sorter-false').find('.tablesorter-header-inner'), '<i class="fas fa-arrows-alt-h" style="float: right;right: 20px;position: absolute;"></i>', 'append');
     var headerStick = elemTable.find('thead tr.headerStick');
 
     $('#tabelaAtivPanel').unbind('scroll').scroll(function() {
@@ -1506,196 +1785,7 @@ function getColumnsSortable(elemTable) {
     }).get();
     return arrayColumns;
 }
-function initFileSystem() {
-    // Allow for vendor prefixes.
-    window.requestFileSystem = window.requestFileSystem ||
-    window.webkitRequestFileSystem;
-    // Create a variable that will store a reference to the FileSystem.
-    // Start the app by requesting a FileSystem (if the browser supports the API)
-    if (window.requestFileSystem) {
-        setFileSystem();
-    } else {
-        console.log('Desculpe! Seu navegador n\u00E3o possui suporte ao sistema de arquivos local (FileSystem API)');
-    }
-}
 // A simple error handler to be used throughout this demo.
-function errorHandler(error) {
-    console.log(error);
-}
-// Request a FileSystem and set the filesystem variable.
-function setFileSystem() {
-    navigator.webkitPersistentStorage.requestQuota(1024 * 1024 * 5,
-        function(grantedSize) {
-            // Request a file system with the new size.
-            window.requestFileSystem(window.PERSISTENT, grantedSize, function(fs) {
-                // Set the filesystem variable.
-                filesystem = fs;
-                // Setup event listeners on the form.
-                // Update the file browser.
-                fileSystemListFiles();
-            }, errorHandler);
-        }, errorHandler);
-}
-  
-function fileSystemLoadFile(filename) {
-    filesystem.root.getFile(filename, {}, function(fileEntry) {
-        fileEntry.file(function(file) {
-            var reader = new FileReader();
-            reader.onload = function(e) {
-                // Update the form fields.
-                var return_this = (typeof this.result !== 'undefined') ? this.result : false;
-                    return_this = (return_this && isJson(JSON.parse(this.result))) ? JSON.parse(this.result) : [];
-                // console.log(filename, return_this);
-                fileSystemContentPro = return_this;
-            };
-            reader.readAsText(file);
-        }, errorHandler);
-
-    }, errorHandler);
-}
-function fileSystemListFiles() {
-    var dirReader = filesystem.root.createReader();
-    var entries = [];
-    var fetchEntries = function() {
-        dirReader.readEntries(function(results) {
-            if (!results.length) {
-                fileSystemPro = entries.sort().reverse();
-            } else {
-                entries = entries.concat(results);
-                fetchEntries();
-            }
-        }, errorHandler);
-    };
-    fetchEntries();
-}
-// Save a file in the FileSystem.
-function fileSystemSaveFile(filename, content) {
-    filesystem.root.getFile(filename, {create: true}, function(fileEntry) {
-        fileEntry.createWriter(function(fileWriter) {
-            fileWriter.onwriteend = function(e) {
-                // Update the file browser.
-                fileSystemListFiles();
-                // console.log('File saved');
-            };
-            fileWriter.onerror = function(e) {
-                console.log('Write error: ' + e.toString());
-                console.log('Ocorreu um erro e n\u00E3o foi poss\u00EDvel salvar seu arquivo');
-            };
-            var contentBlob = new Blob([content], {type: 'text/plain'});
-            fileWriter.write(contentBlob);
-        }, errorHandler);
-    }, errorHandler);
-}
-function fileSystemDeleteFile(filename) {
-    filesystem.root.getFile(filename, {create: false}, function(fileEntry) {
-        fileEntry.remove(function(e) {
-            // Update the file browser.
-            fileSystemListFiles();
-            // console.log('File deleted!');
-        }, errorHandler);
-    }, errorHandler);
-}
-function fileSystemUpdateFile(filename, content) {
-    initFileSystem();
-    setTimeout(function(){ 
-        if (fileSystemPro) { fileSystemDeleteFile(filename); }
-    }, 10);
-    setTimeout(function(){ 
-        fileSystemSaveFile(filename, content);
-        fileSystemLoadFile(filename);
-    }, 100);
-}
-function getLocalFilePro() {
-    initFileSystem();
-    setTimeout(function(){ 
-        if (fileSystemPro) { 
-            fileSystemLoadFile('configPro.json'); 
-            setTimeout(function(){ 
-                // console.log(fileSystemPro, fileSystemContentPro);
-            }, 100);
-        }
-    }, 10);
-}
-function setLocalFilePro(content) {
-    initFileSystem();
-    setTimeout(function(){ 
-        if (fileSystemPro) { 
-            fileSystemUpdateFile('configPro.json', JSON.stringify(content)); 
-            // console.log('setLocalFilePro', content);
-        }
-    }, 10);
-    setTimeout(function(){ 
-        getLocalFilePro();
-    }, 500);
-}
-function initDownloadLocalFilePro(this_, TimeOut = 9000) {
-    if (TimeOut <= 0) { return; }
-    if ((typeof fileSystemContentPro !== 'undefined' && fileSystemContentPro) || (typeof localStorageRestorePro('configDataFavoritesPro') !== 'undefined' && !$.isEmptyObject(localStorageRestorePro('configDataFavoritesPro'))) ) { 
-        downloadLocalFilePro(this_);
-    } else {
-        $(this_).find('i').attr('class','fas fa-spinner fa-spin cinzaColor');
-        if (TimeOut == 9000) fileSystemLoadFile('configPro.json');
-        setTimeout(function(){ 
-            initDownloadLocalFilePro(this_, TimeOut - 100); 
-            if(typeof verifyConfigValue !== 'undefined' && verifyConfigValue('debugpage'))console.log('Reload initDownloadLocalFilePro'); 
-        }, 500);
-    }
-}
-function downloadLocalFilePro(this_) {
-    var _this = $(this_);
-    var configPro = JSON.stringify(localStorageRestorePro('configDataFavoritesPro'));
-    var nameFile = 'configPro';
-
-    var downloadLink = document.createElement("a");
-    var blob = new Blob(["\ufeff", configPro]);
-    var url = URL.createObjectURL(blob);
-    downloadLink.href = url;
-    downloadLink.download = nameFile+'_'+moment().format('YYYYMMDD_HH:mm:ss')+'.json';
-
-    document.body.appendChild(downloadLink);
-    downloadLink.click();
-    document.body.removeChild(downloadLink);
-
-    _this.find('i').attr('class','fas fa-thumbs-up azulColor');
-    setTimeout(function(){ 
-        _this.find('i').attr('class','fas fa-download azulColor');
-    }, 1000);
-}
-function initLoadLocalFilePro() {
-    $('#selectLocalFilesPro[type=file]').trigger('click');
-}
-function loadLocalFilePro() {
-    confirmaFraseBoxPro('Esta a\u00E7\u00E3o ir\u00E1 substituir todos os dados de processos monitorados. Tem certeza que deseja prosseguir?', 'SIM', 
-        function(){
-            var files = document.getElementById('selectLocalFilesPro').files;
-            if (files.length <= 0) { return false; }
-            
-            var fr = new FileReader();
-            fr.onload = function(e) { 
-                var result = JSON.parse(e.target.result); 
-                    result.datetime = moment().format('YYYY-MM-DD HH:mm:ss');
-
-                    setLocalFilePro(result);
-                    localStorageStorePro('configDataFavoritesPro', result);
-                    setPanelFavorites('refresh');
-                    resetDialogBoxPro('dialogBoxPro');
-                setTimeout(function(){ 
-                        alertaBoxPro('Sucess', 'check-circle', 'Configura\u00E7\u00F5es carregadas com sucesso!');
-                        console.log('loadLocalFilePro', result.datetime, result, getStoreFavoritePro());
-                }, 500);
-            }
-            fr.readAsText(files.item(0));
-    });
-}
-function htmlIconFavorites(id_procedimento, float = false) {
-    var storeFavorites = getStoreFavoritePro()['favorites'];
-    var dataFavorites = (jmespath.search(storeFavorites, "[?id_procedimento=='"+id_procedimento+"'] | length(@)") > 0) ? jmespath.search(storeFavorites, "[?id_procedimento=='"+id_procedimento+"'] | [0]") : '';
-    var floatStyle = (float) ? 'float: '+float+';' : '';
-    var iconStar = (dataFavorites == '') 
-                    ? '<i title="Monitorar Processo" id="iconFavoritePro_'+id_procedimento+'" data-id_procedimento="'+id_procedimento+'" onclick="parent.actFavoritePro(this, \'add\')" class="far fa-dot-circle iconFavoritePro" style="font-size: 12pt; margin: 0 5px; color: #666; cursor: pointer; '+floatStyle+'"></i>'
-                    : '<i title="Parar de Monitorar Processo" id="iconFavoritePro_'+id_procedimento+'" data-id_procedimento="'+id_procedimento+'" onclick="parent.actFavoritePro(this, \'remove\')" class="fas fa-bullseye starGold iconFavoritePro" style="font-size: 12pt; margin: 0 5px; cursor: pointer; -webkit-text-fill-color: #FED35B; -webkit-text-stroke-color: rgb(216 162 22); -webkit-text-stroke-width: 2px; '+floatStyle+'"></i>';
-    return iconStar;
-}
 function resizeWinArvore(widthArvore) {
     var indent = 10; // reduz 10 pixel a largura do visualizador para compensar a barra divisoria existente entre a arvore e o visualizador
     var widthConteudo = $('#divConteudo').width(); // capta o tamanho total da janela do SEI (janela interna)
@@ -1927,7 +2017,7 @@ function getBrightnessColor(value) {
 }
 function setIconLoadinBtnSEI(elem, display = true) {
     if (display) {
-        elem.find('img').css('opacity','0').end().append('<span class="botaoSEI_iconBox botaoSEI_loading infraCorBarraSistema" style="'+(isNewSEI ? 'margin: 0;border: 0;width: 100%;height: 46px;background: #fff !important;' : 'margin: 0px 0 0 5px; border: 0.1em solid white;')+'"><i class="fas fa-spin fa-spinner" style="font-size: 17pt; color: #fff;"></i></span>'); 
+        htmlPro(elem.find('img').css('opacity','0').end(), '<span class="botaoSEI_iconBox botaoSEI_loading infraCorBarraSistema" style="'+(isNewSEI ? 'margin: 0;border: 0;width: 100%;height: 46px;background: #fff !important;' : 'margin: 0px 0 0 5px; border: 0.1em solid white;')+'"><i class="fas fa-spin fa-spinner" style="font-size: 17pt; color: #fff;"></i></span>', 'append'); 
     } else {
         elem.find('img').css('opacity','1').end().find('.botaoSEI_loading').remove();
     }
@@ -1949,7 +2039,7 @@ function extractOnlyAlphaNum(string) {
     return string;
 }
 function extractTooltip(elem) {
-    return extractOnlyAlphaNum(removeAcentos($("<div/>").html(elem.replace('return infraTooltipMostrar(', '').replace(');', '').replace(',', ' ').replace(/["']/g, "")).text()));
+    return extractOnlyAlphaNum(removeAcentos(lerHtmlPro('<div>'+elem.replace('return infraTooltipMostrar(', '').replace(');', '').replace(',', ' ').replace(/["']/g, "")+'</div>').text()));
 }
 function changeInputProtocoloSEI(this_, callback = false, callback_error = false) {
     var _this = $(this_);
@@ -1967,7 +2057,7 @@ function changeInputProtocoloSEI(this_, callback = false, callback_error = false
     );
 }
 function extractTooltipToArray(elem) {
-        elem = $("<div>").html(elem).text();
+        elem = lerHtmlPro('<div>'+elem+'</div>').text();
         elem = elem.replace(/<[^>]*>?/gm, '');
         elem = removeAcentos(elem);
         elem = elem.replace('return infraTooltipMostrar(', '').replace(');', '').replace(/["']/g, '"');
@@ -2299,7 +2389,7 @@ function getLinksProcessoAjax(id_procedimento, callback) {
     var href = url_host.replace('controlador.php','')+'controlador.php?acao=procedimento_trabalhar&id_procedimento='+String(id_procedimento);
     if (href !== null) {
         $.ajax({ url: href }).done(function (html) {
-            var $html = $(html);
+            var $html = lerHtmlPro(html);
             var urlArvore = $html.find("#ifrArvore").attr('src');
             $.ajax({ url: urlArvore }).done(function (htmlArvore) {
                 if (typeof callback === 'function') callback(getLinksArvoreAjax(htmlArvore));
@@ -2344,8 +2434,8 @@ function getInteressadosProcessoAjax(link, txtInteressado, callback) {
             palavras_pesquisa: txtInteressado
         },
         success: function(result){
-            var html_result = $(result.replace('<?xml version="1.0" encoding="iso-8859-1"?>','')).html();
-            var id_result = $(html_result).map(function(){ return {id: $(this).attr('id'), descricao: $(this).attr('descricao')} }).get();
+            var html_result = lerHtmlPro(result.replace('<?xml version="1.0" encoding="iso-8859-1"?>','')).html();
+            var id_result = lerHtmlPro(html_result).map(function(){ return {id: $(this).attr('id'), descricao: $(this).attr('descricao')} }).get();
             // console.log(id_result);
             if (typeof callback === 'function') callback(id_result);
         }
@@ -2399,10 +2489,10 @@ function extractDataFormulario(output = 'obj', allFields = false) {
     var stringOut = '';
     var dataForm = arrayData.map(function(v, i){
         if (v.indexOf(':') !== -1 && v.indexOf('<b>') !== -1 ) {
-            var name = removeAcentos($('<div>'+v+'</div>').text().trim()).toLowerCase();
+            var name = removeAcentos(lerHtmlPro('<div>'+v+'</div>').text().trim()).toLowerCase();
                 name = (name.indexOf(' (') !== -1) ? name.split('(')[0].trim() : name;
                 name = extractOnlyAlphaNum(name).replace(/ /g, '_');
-            var value = (typeof arrayData[i+1] !== 'undefined') ? $('<div>'+arrayData[i+1]+'</div>').text().trim() : null;
+            var value = (typeof arrayData[i+1] !== 'undefined') ? lerHtmlPro('<div>'+arrayData[i+1]+'</div>').text().trim() : null;
             objOut[name] = value;
             arrayOut.push({name: name, value: value});
             fieldsOut.push(name);
@@ -2428,147 +2518,11 @@ function extractDataFormulario(output = 'obj', allFields = false) {
                     ? fieldsOut
                     : stringOut;
 }
-function decodeHtml(html) {
-    var txt = document.createElement("textarea");
-    txt.innerHTML = html;
-    return txt.value;
-}
-function initDialogCompareDocs(TimeOut = 9000) {
-    if (TimeOut <= 0) { return; }
-    if (typeof $().chosen !== 'undefined') {
-        parent.openDialogCompareDocs();
-    } else {
-        if (TimeOut == 9000 && typeof $().chosen === 'undefined' && typeof URL_SPRO !== 'undefined') $.getScript(URL_SPRO+"js/lib/chosen.jquery.min.js");
-        setTimeout(function(){ 
-            parent.initDialogCompareDocs(TimeOut - 100); 
-            if(typeof verifyConfigValue !== 'undefined' && verifyConfigValue('debugpage'))console.log('Reload initDialogCompareDocs => '+TimeOut); 
-        }, 500);
-    }
-}
-function invertCompareDoc(this_) {
-    $(this_).toggleClass('newLink_confirm');
-    $('#docLoteSelect').trigger('change');
-}
-function openDialogCompareDocs() {
-    var elemRef1 = $('#ifrArvore').contents().find('#content .infraArvoreNoSelecionado');
-    var docRef1 = elemRef1.text().trim();
-        docRef1 = docRef1 == '' ? '<span style="color:#FF0000;"><i class="fas fa-exclamation-triangle vermelhoColor" style="margin-right: 5px;"></i> Nenhum documento selecionado na \u00E1rvore do processo</span>' : docRef1;
-    var idRef = elemRef1.length ? parseInt(elemRef1.attr('id').replace('span','')) : false;
-    const urlNewDoc = getUrlNewDocArvore();
-    if (!urlNewDoc) {
-        flagError = true;
-        alertaBoxPro('Error', 'exclamation-triangle', 'Erro ao localizar o link de inserir documento. Verifique se o processo encontra-se aberto em sua unidade!');
-    } else {
-        var htmlBox =   '   <table style="font-size: 10pt;width: 100%;" class="seiProForm">'+
-                        '      <tr>'+
-                        '          <td style="vertical-align: top;text-align: left;height: 40px;" class="label">'+
-                        '               <label for="docLoteSelect"><i class="iconPopup iconSwitch fas fa-file-alt cinzaColor"></i> <strong>A</strong>: '+docRef1+'</label>'+
-                        '           </td>'+
-                        '      </tr>'+
-                        '      <tr>'+
-                        '          <td style="vertical-align: top;text-align: left;height: 40px;" class="label">'+
-                        '               <label for="docLoteSelect"><i class="iconPopup iconSwitch fas fa-file-alt cinzaColor"></i> <strong>B</strong>: Selecione abaixo o documento para compara\u00E7\u00E3o:</label>'+
-                        '               <a class="newLink newLink_active invertCompareDoc" onclick="invertCompareDoc(this)" style="float: right;font-size: 10pt;"><i class="fas fa-exchange-alt"></i>Inverter (A/B \u2192 B/A)</a>'+
-                        '           </td>'+
-                        '      </tr>'+
-                        '      <tr>'+
-                        '           <td class="required">'+
-                        '               <select id="docLoteSelect" onchange="getCompareDocs(this)"><option><i class="fas fa-sync fa-spin cinzaColor"></i> carregando dados... </option></select>'+
-                        '           </td>'+
-                        '      </tr>'+
-                        '  </table>';
-                        
-        resetDialogBoxPro('dialogBoxPro');
-        dialogBoxPro = $('#dialogBoxPro')
-            .html('<div id="dialogBoxDocLote" class="dialogBoxDiv">'+htmlBox+'<div class="iframeBoxDiv" style="display:none;width: 100%; height: calc(100vh - 320px); margin: 0;"><iframe src="about:blank" frameborder="0" height="100%" width="100%"></iframe></div></div>')
-            .dialog({
-                title: 'Comparar Documentos',
-                width: 950,
-                // height: $(window).height()-80,
-                open: function() { 
-                    $("#btnSelecaoDoc").prop('disabled', true).addClass('ui-button-disabled ui-state-disabled');
-                    $('#docLoteSelect').chosen({
-                        placeholder_text_single: ' ', 
-                        no_results_text: 'Nenhum resultado encontrado',
-                        normalize_search_text: function(text) {
-                            return removeAcentos(text.toLowerCase());
-                        }
-                    })
-                    $('#docLoteSelect_chosen').addClass('chosenLoading');
-                    docsLote_getDocsArvore(true, idRef);
-                    $(":button:not(.ui-dialog-titlebar-close)").prop("disabled", true).addClass("ui-state-disabled");
-                },
-                buttons: [{
-                    text: 'Baixar',
-                    icon: 'ui-icon-disk',
-                    click: function(event) {
-                        var docRef2 = $('#docLoteSelect option:selected').text();
-                        var nameFile = 'Comparativo '+docRef1+' - '+docRef2+' ('+NAMESPACE_SPRO+')';
-                        var iframeBoxDiv = $('.iframeBoxDiv iframe').contents();
-                        var contentDocument = '<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">';
-                            contentDocument += iframeBoxDiv.find('html')[0].outerHTML;
-                        var downloadLink = document.createElement("a");
-                        var blob = new Blob(["\ufeff", contentDocument]);
-                        var url = URL.createObjectURL(blob);
-                        downloadLink.href = url;
-                        downloadLink.download = nameFile+'.html';
-                        document.body.appendChild(downloadLink);
-                        downloadLink.click();
-                        document.body.removeChild(downloadLink);
-                    }
-                },{
-                    text: 'Criar Novo Documento',
-                    icon: 'ui-icon-extlink',
-                    click: function(event) {
-                        var iframeBoxDiv = $('.iframeBoxDiv iframe').contents();
-                        var contentDocument = '<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">';
-                            contentDocument += iframeBoxDiv.find('html')[0].outerHTML;
-                        getNewDocCompareDocs(contentDocument);
-                    }
-                }]
-            });
-    }
-}
-function getNewDocCompareDocs(contentDocument) {
-    var tiposDocumentos = typeof dadosProcessoPro !== 'undefined' && typeof dadosProcessoPro.tiposDocumentos !== 'undefined' && dadosProcessoPro.tiposDocumentos.length ? $.map(dadosProcessoPro.tiposDocumentos, function(v){ return '<option value="'+v.id+'">'+v.name+'</option>' }).join('') : false;
-    var htmlBox =   '   <table style="font-size: 10pt;width: 100%;" class="seiProForm">'+
-                    '      <tr>'+
-                    '          <td style="vertical-align: top;text-align: left;height: 40px;" class="label">'+
-                    '               <label for="docLoteSelect"><i class="iconPopup iconSwitch fas fa-file-alt cinzaColor"></i> Selecione o tipo de documento que deseja criar:</label>'+
-                    '           </td>'+
-                    '      </tr>'+
-                    '      <tr>'+
-                    '           <td class="required">'+
-                    '               <select id="docTipoSelect"><option value="">&nbsp;</option>'+tiposDocumentos+'</select>'+
-                    '           </td>'+
-                    '      </tr>'+
-                    '  </table>';
-
-    resetDialogBoxPro('dialogBoxPro');
-    dialogBoxPro = $('#dialogBoxPro')
-        .html('<div class="dialogBoxDiv"> '+htmlBox+'</span>')
-        .dialog({
-            width: 450,
-            title: 'Criar novo documento comparado',
-        	open: function(){
-                updateButtonConfirm(this, true);
-                initChosenReplace('box_init', this, true);
-            },
-            buttons: [{
-                text: 'Criar Novo Documento',
-                icon: 'ui-icon-extlink',
-                click: function(event) {
-                    var id_tipo_documento = $('#docTipoSelect').val();
-                    var id_procedimento = getParamsUrlPro(window.location.href).id_procedimento;
-                        id_procedimento = (typeof id_procedimento === 'undefined') ? getParamsUrlPro($('#ifrArvore').attr('src')).id_procedimento : id_procedimento;
-                        sessionStorageStorePro('dadosDocAutomatico',contentDocument);
-                        sessionStorageStorePro('nomeDocAutomatico',$('#docTipoSelect option:selected').text());
-                        setNewDoc(id_procedimento, id_tipo_documento, true);
-                        resetDialogBoxPro('dialogBoxPro');
-                        alertaBoxPro('Sucess', 'sync fa-spin', 'Aguarde... Gerando documento comparado');
-                }
-            }]
-        });
+// O Comparador de Documentos e o modulo TS (comparador-documentos/, content script init_comparador.js): este botao
+// so dispara o evento dele. Sem o content script na pagina, avisa em vez de sumir.
+function initDialogCompareDocs() {
+    if (document.documentElement.hasAttribute('data-seipro-comparador')) { document.dispatchEvent(new CustomEvent('spro-comparador-abrir')); return; }
+    alertaBoxPro('Error', 'exclamation-triangle', 'N\u00E3o foi poss\u00EDvel abrir o Comparador de Documentos nesta tela. Recarregue a p\u00E1gina (F5) e tente de novo.');
 }
 // Envio de arquivos arrastados para a arvore (submitUploadArvore, em sei-pro-arvore.js): o nome do
 // arquivo nao comeca com um tipo de documento e o orgao nao tem tipo padrao configurado nem o tipo
@@ -2589,8 +2543,7 @@ function escolherTipoUploadArvorePro(nomeArquivo, tiposDoc, valorSugerido, callb
     });
     var htmlBox = $('<table style="font-size: 10pt;width: 100%;" class="seiProForm"></table>')
         .append($('<tr>').append($('<td style="vertical-align: top;text-align: left;height: 40px;" class="label"></td>')
-            .append($('<label for="tipoUploadArvorePro"></label>')
-                .append('<i class="iconPopup iconSwitch fas fa-file-upload cinzaColor"></i> ')
+            .append(htmlPro($('<label for="tipoUploadArvorePro"></label>'), '<i class="iconPopup iconSwitch fas fa-file-upload cinzaColor"></i> ', 'append')
                 .append($('<span>').text('N\u00E3o foi poss\u00EDvel identificar o tipo do documento pelo nome do arquivo. Selecione o tipo para envi\u00E1-lo ao processo:')))
             .append($('<div style="margin-top: 8px; font-weight: bold; word-break: break-all;"></div>').text(nomeArquivo))))
         .append($('<tr>').append($('<td class="required"></td>').append(select)));
@@ -2633,53 +2586,6 @@ function escolherTipoUploadArvorePro(nomeArquivo, tiposDoc, valorSugerido, callb
             }]
         });
 }
-function getCompareDocs(this_) {
-    var _this = $(this_);
-    var id_procedimento = getParamsUrlPro(window.location.href).id_procedimento;
-        id_procedimento = (typeof id_procedimento === 'undefined') ? getParamsUrlPro($('#ifrArvore').attr('src')).id_procedimento : id_procedimento;
-    var id_documento = _this.find('option:selected').data('id_documento');
-    var param = {
-        id_documento: id_documento,
-        id_procedimento: id_procedimento
-    }
-    if (!!id_procedimento && !!id_documento) {
-        dialogBoxPro.dialog('option','height', $(window).height()-80);
-        var htmlLoad = '<html><head><link rel="stylesheet" type="text/css" datastyle="seipro-fonticon" href="'+URL_SPRO+'css/fontawesome.pro.min.css"></head><div style="text-align: center;font-size: 5em;padding-top: calc(50% - 2em);color: #ccc;"><i class="fas fa-sync fa-spin" style=""></i></div></html>';
-        $('.iframeBoxDiv').show().find('iframe').contents().find('html').html(htmlLoad);
-        $(":button:not(.ui-dialog-titlebar-close)").prop("disabled", true).addClass("ui-state-disabled");
-
-        getContentDocSEI(param, function(compareHTML) {
-            var ifrArvoreHtml = $($ifrVisualizacao).contents().find($ifrArvoreHtml).contents();
-            var originalHTML = ifrArvoreHtml.find('html').html();
-                originalHTML = '<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">'+decodeHtml(originalHTML);
-                compareHTML = decodeHtml(compareHTML);
-            
-            // Diff HTML strings
-            var output = ($('.invertCompareDoc').hasClass('newLink_confirm')) ? htmldiff(compareHTML, originalHTML) : htmldiff(originalHTML, compareHTML);
-                output = output.replace(/<del>/g, '<del style="background-color: #FFF0F5;color: #FF0000;">');
-                output = output.replace(/<ins>/g, '<ins style="background-color: #F0F8FF;color: #0000FF;">');
-                
-            // Remove imagens duplicadas
-            setTimeout(() => {
-                var srcs = [],
-                    temp;
-                $('.iframeBoxDiv iframe').contents().find("img").filter(function(){
-                    temp = $(this).attr("src");
-                    if ($.inArray(temp, srcs) < 0){
-                        srcs.push(temp);   
-                        return false;
-                    }
-                    return true;
-                }).remove();
-                $('.iframeBoxDiv iframe').contents().find("[onclick]").each(function(){ $(this).removeAttr('onclick')});
-            }, 200);
-            
-            $('.iframeBoxDiv iframe').contents().find('html').html(output);
-            $(":button:not(.ui-dialog-titlebar-close)").prop("disabled", false).removeClass("ui-state-disabled");
-            if(typeof verifyConfigValue !== 'undefined' && verifyConfigValue('debugpage'))console.log({originalHTML:originalHTML, compareHTML:compareHTML});
-        });
-    }
-}
 function openCamposDinamicosForm() {
     var arrayNewDynamicField = extractDataFormulario('array');
     var htmlBox =   '<table class="tableInfo tableZebra" style="font-size: 10pt;width: 100%;">'+
@@ -2699,8 +2605,7 @@ function openCamposDinamicosForm() {
     });
     htmlBox += '</table>';
     resetDialogBoxPro('dialogBoxPro');
-    dialogBoxPro = $('#dialogBoxPro')
-        .html('<div class="dialogBoxDiv"> '+htmlBox+'</div>')
+    dialogBoxPro = htmlPro($('#dialogBoxPro'), '<div class="dialogBoxDiv"> '+htmlBox+'</div>')
         .dialog({
             title: "Adicionar campos din\u00E2micos",
         	width: 600,
@@ -2749,7 +2654,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
     if (data.mode == 'descricao') {
         var textTitle = 'Editar especifica\u00E7\u00E3o do processo';
         var textBox =   '<div class="dialogBoxDiv seiProForm">'+
-                        '   <input maxlength="100" value="'+prop.txtDescricao+'" onkeypress="if (event.which == 13) { $(this).closest(\'.ui-dialog\').find(\'.confirm.ui-button\').trigger(\'click\') }" id="dialogBoxProcesso" type="text" style="font-size: 10pt; width: 100%;">'+
+                        '   <input maxlength="100" value="'+prop.txtDescricao+'" data-spro-keypress="confirmarDialogoNoEnterPro" data-spro-args="'+argsPro('$el', '$ev')+'" id="dialogBoxProcesso" type="text" style="font-size: 10pt; width: 100%;">'+
                         '</div>';
     } else if (data.mode == 'tipo_procedimento') {
         var textTitle = 'Editar tipo de procedimento';
@@ -2763,7 +2668,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
     } else if (data.mode == 'nivel_acesso') {
         var textTitle = 'Editar n\u00EDvel de acesso';
         var textBox =   '<div class="dialogBoxDiv seiProForm">'+
-                        '   <select id="dialogBoxProcesso" onchange="changeSelectHipoteseLegal(this)" style="font-size: 10pt; width: 100%;">'+
+                        '   <select id="dialogBoxProcesso" data-spro-change="changeSelectHipoteseLegal" style="font-size: 10pt; width: 100%;">'+
                         '       <option value="0" '+(prop.rdoNivelAcesso == '0' ? 'selected' : '')+'>P\u00FAblico</option>'+
                         '       <option value="1" '+(prop.rdoNivelAcesso == '1' ? 'selected' : '')+'>Restrito</option>'+
                         '       <option value="2" '+(prop.rdoNivelAcesso == '2' ? 'selected' : '')+'>Sigiloso</option>'+
@@ -2804,7 +2709,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                         '          </td>'+
                         '          <td>'+
                         '              <div class="infraAncoraSigla" style="float: right;">'+
-                        '                  <input type="checkbox" onchange="configDatesSwitchChangeReabertura(this)" name="infraAncoraSigla" class="infraLinkOrgao" id="configDatesBox_setreopen" data-type="setdate" tabindex="0" '+(force || configAcomp ? 'checked' : '')+'>'+
+                        '                  <input type="checkbox" data-spro-change="configDatesSwitchChangeReabertura" name="infraAncoraSigla" class="infraLinkOrgao" id="configDatesBox_setreopen" data-type="setdate" tabindex="0" '+(force || configAcomp ? 'checked' : '')+'>'+
                         '                  <label class="infraAreaDados" for="configDatesBox_setreopen"></label>'+
                         '              </div>'+
                         '          </td>'+
@@ -2814,7 +2719,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                         '               <i class="iconPopup fas fa-clock azulColor"></i> <span>Data de Reabertura</span>'+
                         '          </td>'+
                         '          <td class="input" style="position:relative">'+
-                        '               <input type="datetime-local" onkeypress="if (event.which == 13) { $(this).closest(\'.ui-dialog\').find(\'.confirm.ui-button\').trigger(\'click\') }" id="configDatesBox_date" value="'+(dataReabertura ? dataReabertura : moment().format('YYYY-MM-DD'))+'" style="float: right;width: calc(100% - 16px);">'+
+                        '               <input type="datetime-local" data-spro-keypress="confirmarDialogoNoEnterPro" data-spro-args="'+argsPro('$el', '$ev')+'" id="configDatesBox_date" value="'+(dataReabertura ? dataReabertura : moment().format('YYYY-MM-DD'))+'" style="float: right;width: calc(100% - 16px);">'+
                         '           </td>'+
                         '      </tr>'+
                         '': '')+
@@ -2871,7 +2776,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
             
                 htmlDatePrazo = (datePrazo) ? getDatesPreview({date: datePrazo}) : false;
                 htmlDatePrazo = (datePrazoDue) ? getDatesPreview({date: datePrazoDue}) : htmlDatePrazo;
-                htmlDatePrazo = (htmlDatePrazo) ? $('<div>'+htmlDatePrazo+'</div>').find('.dateboxDisplay').html(): htmlDatePrazo;
+                htmlDatePrazo = (htmlDatePrazo) ? lerHtmlPro('<div>'+htmlDatePrazo+'</div>').find('.dateboxDisplay').html(): htmlDatePrazo;
                 dateRef = (checkPrazo) ? moment(checkDate[0]+time, 'DD/MM/YYYY HH:mm').format('YYYY-MM-DD') : dateRef;
                 timeRef = (checkPrazo) ? moment(checkDate[0]+time, 'DD/MM/YYYY HH:mm').format('HH:mm') : timeRef;
                 textTag = (checkPrazo) ? textTag.replace(checkDate[0]+time, '').replace('Ate ', '').replace(/\\r\\n/g, '').trim() : textTag;
@@ -2887,7 +2792,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                         '          </td>'+
                         '          <td>'+
                         '              <div class="infraAncoraSigla" style="float: right;">'+
-                        '                  <input type="checkbox" onchange="configDatesSwitchChangePrazo(this)" name="infraAncoraSigla" class="infraLinkOrgao" id="configDatesBox_setdate" data-type="setdate" tabindex="0" '+(checkPrazo ? 'checked' : '')+'>'+
+                        '                  <input type="checkbox" data-spro-change="configDatesSwitchChangePrazo" name="infraAncoraSigla" class="infraLinkOrgao" id="configDatesBox_setdate" data-type="setdate" tabindex="0" '+(checkPrazo ? 'checked' : '')+'>'+
                         '                  <label class="infraAreaDados" for="configDatesBox_setdate"></label>'+
                         '              </div>'+
                         '          </td>'+
@@ -2899,7 +2804,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                         '          </td>'+
                         '          <td>'+
                         '              <div class="infraAncoraSigla" style="float: right;">'+
-                        '                  <input type="checkbox" onchange="configDatesSwitchChangeHome(this)" name="infraAncoraSigla" class="infraLinkOrgao" id="configDatesBox_duesetdate" data-type="duesetdate" tabindex="0" '+(datePrazoDue ? 'checked' : '')+'>'+
+                        '                  <input type="checkbox" data-spro-change="configDatesSwitchChangeHome" name="infraAncoraSigla" class="infraLinkOrgao" id="configDatesBox_duesetdate" data-type="duesetdate" tabindex="0" '+(datePrazoDue ? 'checked' : '')+'>'+
                         '                  <label class="infraAreaDados" for="configDatesBox_duesetdate"></label>'+
                         '              </div>'+
                         '          </td>'+
@@ -2910,8 +2815,8 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                         '          </td>'+
                         '          <td class="input" style="position:relative">'+
                         '               <span class="newLink_active" style="margin: 0px;padding: 5px 8px;border-radius: 5px;position: absolute;top: 10px;'+(datePrazoDue ? 'display:block;' : 'display:none;')+'">At\u00E9</span>'+
-                        '               <input type="date" onkeypress="if (event.which == 13) { $(this).closest(\'.ui-dialog\').find(\'.confirm.ui-button\').trigger(\'click\') }" id="configDatesBox_date" value="'+dateRef+'" style="width:130px; margin-left: 50px !important;">'+
-                        '               <input type="time" onkeypress="if (event.which == 13) { $(this).closest(\'.ui-dialog\').find(\'.confirm.ui-button\').trigger(\'click\') }" id="configDatesBox_time" value="'+timeRef+'" style="width:80px; float: right;">'+ 
+                        '               <input type="date" data-spro-keypress="confirmarDialogoNoEnterPro" data-spro-args="'+argsPro('$el', '$ev')+'" id="configDatesBox_date" value="'+dateRef+'" style="width:130px; margin-left: 50px !important;">'+
+                        '               <input type="time" data-spro-keypress="confirmarDialogoNoEnterPro" data-spro-args="'+argsPro('$el', '$ev')+'" id="configDatesBox_time" value="'+timeRef+'" style="width:80px; float: right;">'+ 
                         '           </td>'+
                         '      </tr>'+
                         '      <tr style="height: 40px;">'+
@@ -3084,8 +2989,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
         }
 
     resetDialogBoxPro('dialogBoxPro');
-    dialogBoxPro = $('#dialogBoxPro')
-        .html('<div class="dialogBoxDiv"> '+textBox+'</span>')
+    dialogBoxPro = htmlPro($('#dialogBoxPro'), '<div class="dialogBoxDiv"> '+textBox+'</span>')
         .dialog({
             width: (data.mode == 'marcador' || data.mode == 'acompanhamento_especial' ? 570 : 450),
             title: textTitle,
@@ -3115,7 +3019,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                             return '<option value="'+v.value+'" '+selected+'>'+v.name+'</option>';
                         }).join('');
 
-                        elementSelect.html('<option value="">&nbsp;</option>'+select_result);
+                        htmlPro(elementSelect, '<option value="">&nbsp;</option>'+select_result);
                         elementSelect.chosen('destroy').chosen({
                             placeholder_text_single: ' ',
                             no_results_text: 'Nenhum resultado encontrado',
@@ -3132,7 +3036,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                                             var selected = (txtGroup && txtGroup == v.name) ? 'selected' : '';
                                             return '<option value="'+v.value+'" '+selected+'>'+v.name+'</option>';
                                         }).join('');
-                        $('#configDatesBox_acompesp').html('<option value="null">&nbsp;</option>'+htmlOptions).chosen('destroy').chosen({
+                        htmlPro($('#configDatesBox_acompesp'), '<option value="null">&nbsp;</option>'+htmlOptions).chosen('destroy').chosen({
                             placeholder_text_single: ' ',
                             no_results_text: 'Nenhum resultado encontrado',
                             normalize_search_text: function(text) {
@@ -3151,7 +3055,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                                                     var selected = (tagName && tagName == v.name) ? 'selected' : '';
                                                     return '<option value="'+v.value+'" '+selected+'>'+v.name+'</option>';
                                                 }).join('');
-                                $('#configDatesBox_acompesp').html('<option value="null">&nbsp;</option>'+htmlOptions).chosen('destroy').chosen({
+                                htmlPro($('#configDatesBox_acompesp'), '<option value="null">&nbsp;</option>'+htmlOptions).chosen('destroy').chosen({
                                     placeholder_text_single: ' ',
                                     no_results_text: 'Nenhum resultado encontrado',
                                     normalize_search_text: function(text) {
@@ -3171,7 +3075,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                                             var selected = (tagName && tagName == v.name) ? 'selected' : '';
                                             return '<option data-img-src="'+v.img+'" value="'+v.value+'" '+selected+'>'+v.name+'</option>';
                                         }).join('');
-                        $('#configDatesBox_tag').html(htmlOptions).chosenImage().trigger('chosen:activate');
+                        htmlPro($('#configDatesBox_tag'), htmlOptions).chosenImage().trigger('chosen:activate');
                     } else {
                         var ifrArvore = $('#ifrArvore');
                         var arrayLinksArvore = ifrArvore[0].contentWindow.arrayLinksArvore;
@@ -3188,7 +3092,7 @@ function editDadosArvorePro_(this_ = false, parse = false) {
                                                     var selected = (tagName && tagName == v.name) ? 'selected' : '';
                                                     return '<option data-img-src="'+v.img+'" value="'+v.value+'" '+selected+'>'+v.name+'</option>';
                                                 }).join('');
-                                $('#configDatesBox_tag').html(htmlOptions).chosenImage().trigger('chosen:activate');
+                                htmlPro($('#configDatesBox_tag'), htmlOptions).chosenImage().trigger('chosen:activate');
                             });
                         }
                     }
@@ -3244,7 +3148,7 @@ function getRemoverMarcador(alert = true, callback = false) {
         concluirRemoverMarcadorPro();
     };
     $.ajax({ url: href }).done(function (html) {
-        var $html = $(html);
+        var $html = lerHtmlPro(html);
         var urlRemover = (String(html).match(/'([^']*acao=andamento_marcador_remover[^']*)'/) || [])[1];
         // Formulario de cadastro do SEI 4.1/5 (frmAndamentoMarcadorCadastro): o SEI so abre ele direto quando o
         // processo nao tem marcador na unidade. Gravar o marcador vazio ali so da "Marcador nao informado".
@@ -3324,9 +3228,7 @@ function getMarcadoresListagemPro($html) {
 // para HTML e JavaScript (\' e &quot;) e com " - DESATIVADO" quando o marcador foi desativado; o da listagem e o
 // salvo pelo painel vem sem escape. Os dois lados passam pela mesma normalizacao.
 function normalizarNomeMarcadorPro(nome) {
-    var t = document.createElement('textarea');
-        t.innerHTML = String(nome || '');
-    return t.value.replace(/\\(['"\\])/g, '$1').replace(/\s+-\s+DESATIVADO\s*$/, '').trim();
+    return decodificarEntidadesPro(String(nome || '')).replace(/\\(['"\\])/g, '$1').replace(/\s+-\s+DESATIVADO\s*$/, '').trim();
 }
 // Entrada do cache dadosMarcadoresProcessoPro a partir de um item de getMarcadoresListagemPro. O painel da arvore
 // (getHtmlMarcador) poe marcador e texto direto no HTML: o cache da tela inicial vem do tooltip do SEI, ainda escapado
@@ -3356,7 +3258,7 @@ function postRemoverMarcadoresListagemPro(href, $html, html, ids, callback, call
         // mexe no documento aberto na visualizacao).
         var urlArvoreRemover = (String(htmlRemover).match(/getElementById\(\s*['"]ifrArvore['"]\s*\)\.src\s*=\s*'([^']+)'/) || [])[1];
         $.ajax({ url: href }).done(function (htmlDepois) {
-            var $htmlDepois = $(htmlDepois);
+            var $htmlDepois = lerHtmlPro(htmlDepois);
             // Sem marcador, o SEI troca a listagem pelo formulario de cadastro (#hdnIdMarcador).
             var paginaValida = $htmlDepois.find('#frmGerenciarMarcador, #hdnIdMarcador').length > 0;
             var marcadoresRestantes = getMarcadoresListagemPro($htmlDepois);
@@ -3380,7 +3282,7 @@ function getLinkArvoreProcessoPro(idProcedimento, nameLink, callback) {
         if (hrefArvore) { callback(hrefArvore); return; }
     }
     $.ajax({ url: 'controlador.php?acao=procedimento_trabalhar&id_procedimento='+idProcedimento }).done(function (html) {
-        var urlArvore = $(html).find('#ifrArvore').attr('src');
+        var urlArvore = lerHtmlPro(html).find('#ifrArvore').attr('src');
         if (!urlArvore) { callback(false); return; }
         $.ajax({ url: urlArvore }).done(function (htmlArvore) {
             var hrefAjax = jmespath.search(getLinksArvoreAjax(String(htmlArvore)), "[?name=='"+nameLink+"'].url | [0]");
@@ -3449,7 +3351,7 @@ function setMarcadorProcessoPro(idProcedimento, valuesIframe, removerMarcador, c
     getLinkArvoreProcessoPro(idProcedimento, 'Gerenciar Marcador', function(href){
         if (!href) { erroMarcador(); return; }
         $.ajax({ url: href }).done(function (html) {
-            var $html = $(html);
+            var $html = lerHtmlPro(html);
             // SEI 4.1/5 sem marcador no processo: o link abre direto o formulario de cadastro.
             if ($html.find('#frmAndamentoMarcadorCadastro').length) {
                 if (idMarcador == '') { concluirMarcador(); return; }
@@ -3480,10 +3382,10 @@ function setMarcadorProcessoPro(idProcedimento, valuesIframe, removerMarcador, c
             var urlForm = getUrlBotaoAdicionarPro($html);
             if (!urlForm) { erroMarcador(); return; }
             $.ajax({ url: urlForm }).done(function (htmlForm) {
-                postFormCadastroMarcadorPro($(htmlForm), idMarcador, texto, function(){
+                postFormCadastroMarcadorPro(lerHtmlPro(htmlForm), idMarcador, texto, function(){
                     if (typeof removerMarcador !== 'function') { concluirMarcador(); return; }
                     $.ajax({ url: href }).done(function (htmlListagem) {
-                        removerDaListagem($(htmlListagem), htmlListagem);
+                        removerDaListagem(lerHtmlPro(htmlListagem), htmlListagem);
                     }).fail(function(){ erroMarcador(); });
                 }, erroMarcador);
             }).fail(function(){ erroMarcador(); });
@@ -3530,7 +3432,7 @@ function getAjaxListaMarcador(callback = false) {
             data: param,
             url: href
         }).done(function (html) {
-            var listaMarcadoresSEI = getListaMarcadores($(html));
+            var listaMarcadoresSEI = getListaMarcadores(lerHtmlPro(html));
             if (typeof callback === 'function' && listaMarcadoresSEI.array.length > 0) callback();
         });
     }
@@ -3550,10 +3452,10 @@ function editFieldProc(this_) {
             var id_protocolo = _this.closest('tr').attr('id');
                 id_protocolo = (typeof id_protocolo !== 'undefined') ? parseInt(id_protocolo.replace('P','')) : false;
             if (id_protocolo) {
-                _info.after('<i class="fas fa-check azulColor sucessEdit" style="margin-left:10px;"></i>');
+                htmlPro(_info, '<i class="fas fa-check azulColor sucessEdit" style="margin-left:10px;"></i>', 'after');
                 updateDadosArvore('Consultar/Alterar Processo', 'txtDescricao', value, id_protocolo, function(){ 
                     _content_desc.find('.sucessEdit').remove();
-                    _info.after('<i class="fas fa-check-double azulColor sucessEdit" style="margin-left:10px;"></i>');
+                    htmlPro(_info, '<i class="fas fa-check-double azulColor sucessEdit" style="margin-left:10px;"></i>', 'after');
                     setTimeout(function(){ _content_desc.find('.sucessEdit').remove(); }, 2000);
 
                 });
@@ -3578,7 +3480,7 @@ function getSelectAtribuicaoProcesso(callback = false, iframe = false) {
     var href = jmespath.search(arrayLinksArvore, "[?name=='Atribuir Processo'].url | [0]");
     if (href !== null) {
         $.ajax({ url: href }).done(function (html) {
-            var $html = $(html);
+            var $html = lerHtmlPro(html);
             var selectAtribuicao = $html.find('#selAtribuicao option').map(function(){ if($(this).text().trim() != '') { return {name: $(this).text().trim(), value: $(this).val()} } }).get();
                 setOptionsPro('arrayListUsersSEI',selectAtribuicao);
             if (selectAtribuicao.length && typeof callback === 'function') {
@@ -3668,12 +3570,12 @@ function changeSelectHipoteseLegal(this_) {
     if ($(this_).val() == '1' || $(this_).val() == '2') {
         getSelectHipoteseLegal($('.select_hipoteses'), $(this_).val());
     } else {
-        $('.select_hipoteses').html('').chosen('destroy').hide();
+        $('.select_hipoteses').empty().chosen('destroy').hide();
     }
 }
 function getSelectHipoteseLegal(elementHipotese = $('#dialogBoxProcesso_hipoteses'), nivelAcesso = 1) {
     getHipoteseLegal(dadosProcessoPro.propProcesso.urlHipoteseLegal, nivelAcesso, function(html_result){
-        elementHipotese.show().html(html_result);
+        htmlPro(elementHipotese.show(), html_result);
         if (dadosProcessoPro.propProcesso.selHipoteseLegal) {
             elementHipotese.val(dadosProcessoPro.propProcesso.selHipoteseLegal);
         }
@@ -3720,7 +3622,7 @@ function updateDadosArvoreIframe(nameLink, idElement, value, ifrArvore, callback
                 if (element.is(':radio') || element.is(':checkbox')) {
                     element.prop('checked',true).trigger('change');
                     if (idElement == 'optRestrito' || idElement == 'optSigiloso') {
-                        iframe.find('#selHipoteseLegal').after('<input id="selHipoteseLegal" value="'+value+'" name="selHipoteseLegal"></input>').remove();
+                        htmlPro(iframe.find('#selHipoteseLegal'), '<input id="selHipoteseLegal" value="'+value+'" name="selHipoteseLegal"></input>', 'after').remove();
                     }
                 } else {
                     element.val(value);
@@ -3754,7 +3656,7 @@ function viewEspecifacaoProcesso() {
                 tableProc.find('a[href*="controlador.php?acao=procedimento_trabalhar"]').each(function(){
                     var especifProc = extractTooltipToArray($(this).attr('onmouseover'));
                         especifProc = (especifProc) ? removePrefixoNaoVisualizadoPro(especifProc[0]) : false;
-                        if (especifProc) $(this).before('<div class="especifProc">'+especifProc+'</div>');
+                        if (especifProc) htmlPro($(this), '<div class="especifProc">'+especifProc+'</div>', 'before');
                 });
             }
         // console.log(storeGroupTablePro());
@@ -3768,8 +3670,7 @@ function addNewItemSelect(_this) {
                     '</span>';
 
         resetDialogBoxPro('alertBoxPro');
-        alertBoxPro = $('#alertaBoxPro')
-            .html('<div class="dialogBoxDiv"> '+textBox+'</span>')
+        alertBoxPro = htmlPro($('#alertaBoxPro'), '<div class="dialogBoxDiv"> '+textBox+'</span>')
             .dialog({
                 width: 400,
                 title: 'Adicionar novo item',
@@ -3790,7 +3691,7 @@ function saveNewItemSelect(_this) {
     var value = $('#nomeNovoItem').val();
     if ( value != '' ) {
         resetDialogBoxPro('alertBoxPro');
-        $(_this).prepend('<option selected>'+value+'</option>').val(value).change().chosen("destroy").chosen({
+        htmlPro($(_this), '<option selected>'+value+'</option>', 'prepend').val(value).change().chosen("destroy").chosen({
             placeholder_text_single: ' ',
             no_results_text: 'Nenhum resultado encontrado',
             normalize_search_text: function(text) {
@@ -3821,7 +3722,7 @@ function getProcessoNaoLido() {
         var href = url_host.replace('controlador.php','')+'controlador.php?acao=procedimento_trabalhar&id_procedimento='+String(id_procedimento);
         if (href !== null) {
             $.ajax({ url: href }).done(function (html) {
-                var $html = $(html);
+                var $html = lerHtmlPro(html);
                 var urlArvore = $html.find("#ifrArvore").attr('src');
                 $.ajax({ url: urlArvore }).done(function (htmlArvore) {
                     var arrayLinksArvore = getLinksArvoreAjax(htmlArvore);
@@ -3831,7 +3732,7 @@ function getProcessoNaoLido() {
                     if (urlAndamento !== null && urlEnviar !== null) {
 
                         $.ajax({ url: urlAndamento }).done(function (htmlDoc) {
-                            var $htmlDoc = $(htmlDoc);
+                            var $htmlDoc = lerHtmlPro(htmlDoc);
                             var form = $htmlDoc.find('#frmAtividadeListar');
                             var hrefForm = form.attr('action');
                             var param = {};
@@ -3886,7 +3787,7 @@ function getProcessoNaoLido() {
                                 if (status) {
                         
                                     $.ajax({ url: urlEnviar }).done(function (htmlDoc) {
-                                        var $htmlDoc = $(htmlDoc);
+                                        var $htmlDoc = lerHtmlPro(htmlDoc);
                                         var form = $htmlDoc.find('#frmAtividadeListar');
                                         var hrefForm = form.attr('action');
                                         var param = {};
@@ -4006,7 +3907,7 @@ function updateDadosArvoreMultIframe(nameLink, values, ifrArvore, callback) {
                     if (element.is(':radio') || element.is(':checkbox')) {
                         element.prop('checked',true).trigger('change');
                         if (idElement == 'optRestrito' || idElement == 'optSigiloso') {
-                            iframe.find('#selHipoteseLegal').after('<input id="selHipoteseLegal" value="'+value+'" name="selHipoteseLegal"></input>').remove();
+                            htmlPro(iframe.find('#selHipoteseLegal'), '<input id="selHipoteseLegal" value="'+value+'" name="selHipoteseLegal"></input>', 'after').remove();
                         }
                     } else {
                         element.val(value);
@@ -4053,6 +3954,10 @@ function automaticActions(type, mode, value = false, callback = false) {
         getRemoverMarcador(false, callback);
     }
 }
+// Reabertura programada na tela de Enviar Processo: no SEI 4+ so ao marcar; no 3 a cada clique, como antes.
+function reabrirAoEnviarPro(el, soMarcado) {
+    if (!soMarcado || $(el).is(':checked')) getJanelaProcessoPro().editDadosArvorePro_AcompEsp();
+}
 function getActionsOnSendProcess() {
     // O submit dispara remocao de marcador/atribuicao e a verificacao de nao assinados consulta o
     // historico: com as duas copias ligadas, a isolada anulava o #frmCheckerProcessoPro da outra.
@@ -4092,17 +3997,18 @@ function getActionsOnSendProcess() {
                         (verifyConfigValue('reaberturaprogramada') ? 
                         '   <span style="margin: 0 10px;display: inline-block;">'+
                         (isNewSEI ? 
-                        '      <div class="infraCheckboxDiv "><input onchange="if ($(this).is(\':checked\')) { parent.getJanelaProcessoPro().editDadosArvorePro_AcompEsp() }" type="checkbox" id="chkSinReabrirProcesso" name="chkSinReabrirProcesso" class="infraCheckboxInput" tabindex="509"><label class="infraCheckboxLabel " for="chkSinReabrirProcesso"></label></div>' : 
-                        '      <input type="checkbox" onclick="parent.getJanelaProcessoPro().editDadosArvorePro_AcompEsp();" id="chkSinReabrirProcesso" name="chkSinReabrirProcesso" class="infraCheckbox" tabindex="0">'
+                        '      <div class="infraCheckboxDiv "><input data-spro-change="reabrirAoEnviarPro" data-spro-args="'+argsPro('$el', true)+'" type="checkbox" id="chkSinReabrirProcesso" name="chkSinReabrirProcesso" class="infraCheckboxInput" tabindex="509"><label class="infraCheckboxLabel " for="chkSinReabrirProcesso"></label></div>' : 
+                        '      <input type="checkbox" data-spro-click="reabrirAoEnviarPro" data-spro-args="'+argsPro('$el', false)+'" id="chkSinReabrirProcesso" name="chkSinReabrirProcesso" class="infraCheckbox" tabindex="0">'
                         )+
                         '     <label id="lblSinReabrirProcesso" for="chkSinReabrirProcesso" accesskey="" class="infraLabelCheckbox">Reabrir processo em data certa</label>'+
                         '   </span>'+
                         '': '')+
                         '</span>';
     ifrVisualizacao.find('#divSinRemoveAttributes').remove();
-    ifrVisualizacao.find('#divSinRemoverAnotacoes').append(htmlBoxActions);
+    htmlPro(ifrVisualizacao.find('#divSinRemoverAnotacoes'), htmlBoxActions, 'append');
 
-    if (checkConfigValue('naoassinados') && $('div.ui-dialog[aria-describedby="dialogBoxPro"]').length == 0) {
+    // O aviso de nao assinados do Enviar Processo agora e do modulo processo/ (a partir da arvore, sem coletar o historico).
+    if (checkConfigValue('naoassinados') && !document.documentElement.hasAttribute('data-seipro-processo-aviso') && $('div.ui-dialog[aria-describedby="dialogBoxPro"]').length == 0) {
         initCheckNaoAssinados();
     }
     ifrVisualizacao.find('#txtUnidade').on('blur', function(){
@@ -4117,7 +4023,7 @@ function getActionsOnSendProcess() {
             var hdnInteressadosProcedimento = v.id+'\u00B1'+v.descricao;
                 hdnInteressadosProcedimento = hdnUnidades.val() != '' ? hdnUnidades.val()+'\u00A5'+hdnInteressadosProcedimento : hdnInteressadosProcedimento;
             ifrVisualizacao.find('#hdnUnidades').val(hdnInteressadosProcedimento);
-            ifrVisualizacao.find('#selUnidades').append('<option value="'+v.id+'">'+v.descricao+'</option>');
+            htmlPro(ifrVisualizacao.find('#selUnidades'), '<option value="'+v.id+'">'+v.descricao+'</option>', 'append');
         });
         ifrVisualizacao.find('#selUnidades option').prop('selected',true);
     }
@@ -4215,7 +4121,7 @@ function getListAcompanhamentoEspecial(force = false, callback = false) {
 }
 function ajaxListAcompanhamentoEspecial(href, force, callback = false) {
     $.ajax({ url: href }).done(function (html) {
-        let $html = $(html);
+        let $html = lerHtmlPro(html);
         // O SEI guarda na sessao a ultima pagina vista da lista (InfraPagina::prepararPaginacao): se o GET ja volta
         // numa pagina adiantada (ultima ou do meio), recomeca da primeira antes de seguir para as proximas.
         if ($html.find('#lnkInfraPaginaAnteriorSuperior').length) {
@@ -4241,7 +4147,7 @@ function postListAcompanhamentoEspecial($html, href, force, reset = false, callb
         data: param,
         url: href
     }).done(function (html) {
-        let $htmlPost = $(html);
+        let $htmlPost = lerHtmlPro(html);
         // A primeira pagina relida depois do recomeco (reset) SUBSTITUI a lista guardada; antes ela se juntava a
         // lista antiga e, como a juncao mantem a primeira ocorrencia de cada processo, grupo trocado ou
         // acompanhamento removido nunca saiam da lista.
@@ -4362,14 +4268,14 @@ function goReaberturaProcesso(index = 0) {
     var id_protocolo = (listReabertura && typeof listReabertura[index] !== 'undefined') ? listReabertura[index].id_protocolo : false;
     if (id_protocolo && $.inArray(id_protocolo, selectReabertura) !== -1){
         var td = $('#listReaberturaProcessos tr[data-id="'+id_protocolo+'"] td').eq(2);
-            td.append('<i class="fas fa-spinner fa-spin azulColor" style="margin-left:10px;"></i>');
+            htmlPro(td, '<i class="fas fa-spinner fa-spin azulColor" style="margin-left:10px;"></i>', 'append');
 
         reopenProcessAjax(id_protocolo, function(){
             var next = index+1;
                 goReaberturaProcesso(next);
 
                 td.find('.sucessEdit').remove();
-                td.append('<i class="fas fa-check-double azulColor sucessEdit" style="margin-left:10px;"></i>');
+                htmlPro(td, '<i class="fas fa-check-double azulColor sucessEdit" style="margin-left:10px;"></i>', 'append');
                 setTimeout(function(){ td.find('.sucessEdit').remove(); }, 2000);
 
             if (next == listReabertura.length) {
@@ -4394,8 +4300,8 @@ function dialogReaberturaProcesso(listReabertura) {
         var htmlBox =   '<div id="listReaberturaProcessos" class="tabelaPanelScroll" style="margin-top: 10px;height: 400px;">'+
                         '   <table id="reaberturaTablePro" style="margin-top: 35px; font-size: 8pt !important;width: 100%;" class="seiProForm tableAtividades tableDialog tableInfo tableZebra">'+
                         '        <thead>'+
-                        '            <tr class="tableHeader" onmouseout="infraTooltipOcultar();">'+
-                        '                <th class="tituloControle" style="text-align: center;width: 50px;"><label class="lblInfraCheck" for="lnkInfraCheck" accesskey=";"></label><a style="text-align: center; display: block;" id="lnkInfraCheck" onclick="setSelectAllTr(this, \'SemGrupo\');"><img src="/infra_css/'+(isNewSEI ? 'svg/check.svg': 'imagens/check.gif')+'" id="imgRecebidosCheck" title="Selecionar Tudo" alt="Selecionar Tudo" class="infraImg"></a></th>'+
+                        '            <tr class="tableHeader" data-spro-mouseout="infraTooltipOcultar" data-spro-args="'+argsPro()+'">'+
+                        '                <th class="tituloControle" style="text-align: center;width: 50px;"><label class="lblInfraCheck" for="lnkInfraCheck" accesskey=";"></label><a style="text-align: center; display: block;" id="lnkInfraCheck" data-spro-click="setSelectAllTr" data-spro-args="'+argsPro('$el', 'SemGrupo')+'"><img src="/infra_css/'+(isNewSEI ? 'svg/check.svg': 'imagens/check.gif')+'" id="imgRecebidosCheck" title="Selecionar Tudo" alt="Selecionar Tudo" class="infraImg"></a></th>'+
                         '                <th class="tituloControle" style="text-align: center; width: 180px;">Processo</th>'+
                         '                <th class="tituloControle" style="text-align: center;font-weight: bold;">Observa\u00E7\u00F5es</th>'+
                         '                <th class="tituloControle" style="text-align: center;font-weight: bold;">Reabertura</th>'+
@@ -4408,7 +4314,7 @@ function dialogReaberturaProcesso(listReabertura) {
                     if (listaProcessoUnidade && $.inArray(v.processo, listaProcessoUnidade) == -1 && moment() >= moment(v.reabertura, 'DD/MM/YYYY HH:mm')) {
                         htmlBox +=  '   <tr style="text-align: left;" data-tagname="SemGrupo" data-id="'+v.id_protocolo+'">'+
                                     '       <td style="text-align: center;">'+
-                                    '           <input type="checkbox" onclick="followSelecionarItens(this)" name="actionsPro" value="'+v.id_protocolo+'">'+
+                                    '           <input type="checkbox" data-spro-click="followSelecionarItens" name="actionsPro" value="'+v.id_protocolo+'">'+
                                     '       </td>'+
                                     '       <td>'+
                                     '           <a style="margin-left: 5px;" href="'+url_host+'?acao=procedimento_trabalhar&id_procedimento='+v.id_protocolo+'" target="_blank">'+
@@ -4428,8 +4334,7 @@ function dialogReaberturaProcesso(listReabertura) {
                                 '</div>';
         
             resetDialogBoxPro('alertBoxPro');
-            alertBoxPro = $('#alertaBoxPro')
-                .html('<div>'+htmlBox+'</div>')
+            alertBoxPro = htmlPro($('#alertaBoxPro'), '<div>'+htmlBox+'</div>')
                 .dialog({
                     title: "Reabertura Programada de Processos",
                     width: 980,
@@ -4476,7 +4381,7 @@ function reopenProcessAjax(id_procedimento, callback = false) {
     var href = url_host.replace('controlador.php','')+'controlador.php?acao=procedimento_trabalhar&id_procedimento='+String(id_procedimento);
     if (href !== null) {
         $.ajax({ url: href }).done(function (html) {
-            var $html = $(html);
+            var $html = lerHtmlPro(html);
             var urlArvore = $html.find("#ifrArvore").attr('src');
             $.ajax({ url: urlArvore }).done(function (htmlArvore) {
                 var urlVisualizacao = $.map(htmlArvore.split('\n'), function(substr, i) {
@@ -4529,11 +4434,11 @@ function getHtmlFormAcompEspPro(href, callback) {
 // (false quando a primeira resposta ja era o formulario), para quem precisa gravar pelo mesmo formulario.
 function getHtmlFormAdicionarPro(href, seletor, callback) {
     $.ajax({ url: href }).done(function (html) {
-        var $html = $(html);
+        var $html = lerHtmlPro(html);
         if ($html.find(seletor).length) { callback($html, false); return; }
         var url = getUrlBotaoAdicionarPro($html);
         if (!url) { callback($html, false); return; }
-        $.ajax({ url: url }).done(function (html2) { callback($(html2), url); });
+        $.ajax({ url: url }).done(function (html2) { callback(lerHtmlPro(html2), url); });
     });
 }
 // URL do botao "Adicionar" de uma listagem do SEI (onclick location.href='...'), ou false.
@@ -4847,7 +4752,7 @@ function loadDocZipPro(linkFile, ifrVisualizacao) {
                     '   </div>'+
                     '</div>';
     ifrVisualizacao.find('#divZip').remove();
-    ifrVisualizacao.find(divInformacao).after(divVideo);
+    htmlPro(ifrVisualizacao.find(divInformacao), divVideo, 'after');
 
     if (typeof JSZipUtils !== 'undefined') {
         openDocZipPro(ifrVisualizacao);
@@ -4858,6 +4763,10 @@ function loadDocZipPro(linkFile, ifrVisualizacao) {
             });
         }); 
     }
+}
+// Arquivo da lista do zip, no visualizador: abre pela janela do processo, como o parent.getJanelaProcessoPro() de antes.
+function abrirArquivoZipPro(i) {
+    getJanelaProcessoPro().openFileZip(i);
 }
 function openDocZipPro(ifrVisualizacao) {
     var urlZip = ifrVisualizacao.find(ancoraArvoreDownload).attr('href');
@@ -4876,8 +4785,8 @@ function openDocZipPro(ifrVisualizacao) {
                     var date = moment(zipEntry.date).format('DD/MM/YYYY HH:mm:ss');
                     var size = infraFormatarTamanhoBytes(zipEntry._data.uncompressedSize);
                         size = !zipEntry.dir ? size : '';
-                    var click = zipEntry.dir ? '' : `onclick="parent.getJanelaProcessoPro().openFileZip(${i})"`;
-                    ifrVisualizacao.find('#divZip .files #listing').append(`<li ${click}><a>${name}</a><span class="date">${date}</span><span class="size">${size}</span></li>`);
+                    var click = zipEntry.dir ? '' : `data-spro-click="abrirArquivoZipPro" data-spro-args="${argsPro(i)}"`;
+                    htmlPro(ifrVisualizacao.find('#divZip .files #listing'), `<li ${click}><a>${name}</a><span class="date">${date}</span><span class="size">${size}</span></li>`, 'append');
                     // console.log(relativePath, name, zipEntry);
                     window.zip[i] = zipEntry;
                     i++;
@@ -4941,27 +4850,57 @@ function insertIconNewTab() {
     var arrayLinksArvoreAll = (typeof ifrArvore[0] !== 'undefined') ? ifrArvore[0].contentWindow.arrayLinksArvoreAll : [];
     var docSelected = ifrArvore.contents().find('.infraArvoreNoSelecionado');
     var id_documento = getParamsUrlPro(docSelected.closest('a').attr('href')).id_documento;
-    
+
     if (typeof id_documento !== 'undefined') {
         var listLinks = arrayLinksArvoreAll.filter(function(v){ return (v.indexOf('id_documento='+id_documento) !== -1 && v.indexOf('documento_visualizar') !== -1) });
         if (listLinks.length > 0 && listLinks[0] != '') {
-            var html =  '<a class="openNewTab" style="margin: 10px 5px;padding: 5px;border-radius: 5px 0 0 5px;background-color: #eaeaea;color: #666;text-decoration: none;right: 84px;position: absolute;user-select: none;" href="'+url_host.replace('controlador.php','')+listLinks[0]+'" target="_blank">'+
+            // "Exportar para Google Docs" leva o conteudo para fora do SEI: so aparece com a opcao ligada (padrao desligado;
+            // verifyConfigValue so devolve true com a opcao gravada como ligada) e nunca em documento sigiloso.
+            var comGoogleDocs = verifyConfigValue('exportargoogledocs') && nivelAcessoDocExportacaoPro(id_documento) !== 'sigiloso';
+            var right = comGoogleDocs ? [84, 62, 41, 20] : [60, 40, 20];
+            var estiloBotao = 'margin: 10px 5px;padding: 5px;background-color: #eaeaea;color: #666;text-decoration: none;position: absolute;user-select: none;';
+            var html =  '<a class="openNewTab" style="'+estiloBotao+'border-radius: 5px 0 0 5px;right: '+right[0]+'px;" href="'+url_host.replace('controlador.php','')+listLinks[0]+'" target="_blank">'+
                         '   <i class="fas fa-external-link-square-alt" style="color:#4285f4"></i> Abrir documento em nova aba'+
                         '</a>'+
-                        '<a class="openNewTab" data-id_protocolo="'+id_documento+'" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'Baixar documento (HTML)\')" style="margin: 10px 5px;padding: 5px;border-radius: 0;background-color: #eaeaea;color: #666;text-decoration: none;right: 62px;position: absolute;user-select: none;" onclick="parent.downloadDocumentVisualizacao(this)" target="_blank">'+
+                        '<a class="openNewTab" data-id_protocolo="'+id_documento+'" data-spro-tip="Baixar documento (HTML)" style="'+estiloBotao+'border-radius: 0;right: '+right[1]+'px;" data-spro-click="parent.downloadDocumentVisualizacao" target="_blank">'+
                         '   <i class="fas fa-download" style="color:#4285f4"></i>'+
                         '</a>'+
-                        '<a class="openNewTab" data-id_protocolo="'+id_documento+'" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'Baixar documento (DOCX)\')" style="margin: 10px 5px;padding: 5px;border-radius: 0;background-color: #eaeaea;color: #666;text-decoration: none;right: 41px;position: absolute;user-select: none;" onclick="parent.downloadDocxVisualizacao(this)" target="_blank">'+
+                        '<a class="openNewTab" data-id_protocolo="'+id_documento+'" data-spro-tip="Baixar documento (DOCX)" style="'+estiloBotao+'border-radius: '+(comGoogleDocs ? '0' : '0 5px 5px 0')+';right: '+right[2]+'px;" data-spro-click="parent.downloadDocxVisualizacao" target="_blank">'+
                         '   <i class="fas fa-file-word" style="color:#4285f4"></i>'+
                         '</a>'+
-                        '<a class="openNewTab" data-id_protocolo="'+id_documento+'" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'Exportar para Google Docs\')" style="margin: 10px 5px;padding: 5px;border-radius: 0 5px 5px 0;background-color: #eaeaea;color: #666;text-decoration: none;right: 20px;position: absolute;user-select: none;" onclick="parent.exportarGoogleDocsVisualizacao(this)" target="_blank">'+
+                        (comGoogleDocs ?
+                        '<a class="openNewTab" data-id_protocolo="'+id_documento+'" data-spro-tip="Exportar para Google Docs" style="'+estiloBotao+'border-radius: 0 5px 5px 0;right: '+right[3]+'px;" data-spro-click="parent.exportarGoogleDocsVisualizacao" target="_blank">'+
                         '   <i class="fab fa-google-drive" style="color:#4285f4"></i>'+
-                        '</a>';
+                        '</a>' : '');
 
                 ifrVisualizacao.find('.openNewTab').remove()
-                ifrVisualizacao.find('#divArvoreAcoes').after(html);
+                htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), html, 'after');
+                // Carrega o modulo de exportacao ja agora: no clique ele precisa estar pronto para a copia acontecer
+                // ainda dentro do gesto do usuario (sem a espera do download do script).
+                if (comGoogleDocs) preCarregarExportacaoDocPro();
         }
     }
+}
+// Nivel de acesso de um documento lido da arvore do processo (sem requisicao ao SEI). O SEI poe ao lado do documento
+// o icone NIVEL_ACESSO (#anchorNA<id>), com titulo "Acesso Restrito\n<hipotese legal>" ou de sigilo e icone
+// *_restrito.svg / *_sigiloso.svg. Mesmo criterio do sei-nucleo (dominio/arvore.ts): so a 1a linha do titulo e o icone
+// contam, porque a hipotese legal de um restrito pode conter "sigilo". Processo sigiloso vale para todos os documentos.
+// Devolve 'publico', 'restrito' ou 'sigiloso'.
+function nivelAcessoDocExportacaoPro(id_documento) {
+    if (typeof checkProcessoSigiloso === 'function' && checkProcessoSigiloso()) return 'sigiloso';
+    var ifrArvore = $('#ifrArvore').contents();
+    var nivelDe = function(id) {
+        if (typeof id === 'undefined' || id === null || id === '') return 'publico';
+        var alvo = ifrArvore.find('#anchorNA'+id);
+        if (!alvo.length) return 'publico';
+        var img = alvo.find('img');
+        var titulo = String(img.attr('title') || alvo.attr('title') || '').split('\n')[0];
+        var icone = String(img.attr('src') || '');
+        return (/sigilos/i.test(titulo) || /sigilos/i.test(icone)) ? 'sigiloso' : 'restrito';
+    };
+    var idProcedimento = getParamsUrlPro(window.location.href).id_procedimento;
+    if (nivelDe(idProcedimento) === 'sigiloso') return 'sigiloso';
+    return nivelDe(id_documento);
 }
 function getNomeSei(nameDoc) {
     var documento = nameDoc.split(' ');
@@ -5000,12 +4939,30 @@ function downloadDocumentVisualizacao(this_) {
     downloadLink.click();
     document.body.removeChild(downloadLink);
 }
-function carregarScriptsExportacaoDoc(libs, onReady) {
+// Carrega os scripts em fila. Se um falhar, chama onErro (sem ele, o botao ficaria girando sem aviso).
+function carregarScriptsExportacaoDoc(libs, onReady, onErro) {
     var fila = libs.slice();
     (function loadNext() {
         if (!fila.length) { onReady(); return; }
-        $.getScript(URL_SPRO + fila.shift(), loadNext);
+        var lib = fila.shift();
+        $.getScript(URL_SPRO + lib)
+            .done(function() { loadNext(); })
+            .fail(function(jqxhr, settings, erro) {
+                console.error('SEI Pro: falha ao carregar '+lib, erro);
+                if (typeof onErro === 'function') onErro(lib);
+            });
     })();
+}
+var exportacaoDocCarregandoPro = false;
+function preCarregarExportacaoDocPro() {
+    if (typeof SeiProExportarDoc !== 'undefined' || exportacaoDocCarregandoPro) return;
+    exportacaoDocCarregandoPro = true;
+    carregarScriptsExportacaoDoc(['js/lib/sei-pro-exportar-doc.js'],
+        function() { exportacaoDocCarregandoPro = false; },
+        function() { exportacaoDocCarregandoPro = false; });
+}
+function avisoFalhaCarregarExportacaoDocPro() {
+    mostrarAvisoExportacaoDoc('N\u00E3o foi poss\u00EDvel carregar o m\u00F3dulo de exporta\u00E7\u00E3o do SEI Pro. Recarregue a p\u00E1gina e tente de novo.', true);
 }
 function mostrarAvisoExportacaoDoc(mensagem, erro) {
     var anterior = document.getElementById('spro-aviso-exportar-doc');
@@ -5023,9 +4980,9 @@ function mostrarAvisoExportacaoDoc(mensagem, erro) {
     setTimeout(function() {
         aviso.style.opacity = '0';
         setTimeout(function() { aviso.remove(); }, 280);
-    }, 5000);
+    }, erro ? 8000 : 5000);
 }
-async function downloadDocxVisualizacao(this_) {
+function downloadDocxVisualizacao(this_) {
     var this_ = $(this_);
     var data = this_.data();
     var ifrVisualizacao = $($ifrVisualizacao).contents();
@@ -5044,8 +5001,14 @@ async function downloadDocxVisualizacao(this_) {
     icon.attr('class','fas fa-spinner fa-spin');
 
     var build = function() {
-        if (!origDoc || !origDoc.body || typeof SeiProExportarDoc === 'undefined') {
+        if (!origDoc || !origDoc.body) {
             icon.attr('class','fas fa-file-word');
+            mostrarAvisoExportacaoDoc('N\u00E3o foi poss\u00EDvel ler o documento. Aguarde ele carregar e tente de novo.', true);
+            return;
+        }
+        if (typeof SeiProExportarDoc === 'undefined' || typeof HTMLToDOCX === 'undefined') {
+            icon.attr('class','fas fa-file-word');
+            avisoFalhaCarregarExportacaoDocPro();
             return;
         }
         SeiProExportarDoc.gerarBlobDocx(origDoc, HTMLToDOCX, { titulo: nameFile })
@@ -5063,7 +5026,7 @@ async function downloadDocxVisualizacao(this_) {
             })
             .catch(function(err) {
                 console.error('SEI Pro: erro ao gerar DOCX', err);
-                mostrarAvisoExportacaoDoc('Nao foi possivel gerar o arquivo DOCX.', true);
+                mostrarAvisoExportacaoDoc('N\u00E3o foi poss\u00EDvel gerar o arquivo DOCX.', true);
                 icon.attr('class','fas fa-file-word');
             });
     };
@@ -5074,42 +5037,89 @@ async function downloadDocxVisualizacao(this_) {
     if (typeof Buffer === 'undefined') libs.push('js/lib/buffer.min.js');
     if (typeof HTMLToDOCX === 'undefined') libs.push('js/lib/html-to-docx.browser.js');
     if (typeof SeiProExportarDoc === 'undefined') libs.push('js/lib/sei-pro-exportar-doc.js');
-    carregarScriptsExportacaoDoc(libs, build);
+    carregarScriptsExportacaoDoc(libs, build, function() {
+        icon.attr('class','fas fa-file-word');
+        avisoFalhaCarregarExportacaoDocPro();
+    });
 }
-async function exportarGoogleDocsVisualizacao(this_) {
+// Exportar para Google Docs: o conteudo sai do SEI (area de transferencia + Google Docs da conta do usuario).
+// Opcao "exportargoogledocs" (desligada por padrao); sigiloso e recusado; restrito pede confirmacao.
+function exportarGoogleDocsVisualizacao(this_) {
     var this_ = $(this_);
-    var ifrVisualizacao = $($ifrVisualizacao).contents();
-    var ifrArvoreHtml = ifrVisualizacao.find($ifrArvoreHtml).contents();
-    var origDoc = ifrArvoreHtml[0];
-
+    var data = this_.data();
     var icon = this_.find('i');
+    if (!verifyConfigValue('exportargoogledocs')) return;
+    var nivel = nivelAcessoDocExportacaoPro(data.id_protocolo);
+    if (nivel === 'sigiloso') {
+        alertaBoxPro('Error', 'user-lock', 'Documento sigiloso n\u00E3o pode ser exportado para o Google Docs: o conte\u00FAdo sairia do SEI.');
+        return;
+    }
+    if (nivel === 'restrito') {
+        // O clique em "Exportar" e um gesto novo do usuario: a copia acontece dentro dele.
+        confirmaBoxPro('Este documento tem <b>acesso restrito</b>. Ao exportar, o conte\u00FAdo sai do SEI: vai para a \u00E1rea de transfer\u00EAncia e para um documento novo no Google Docs da sua conta. Deseja continuar?',
+            function() { executarExportacaoGoogleDocsPro(icon); }, 'Exportar');
+        return;
+    }
+    executarExportacaoGoogleDocsPro(icon);
+}
+// Chamada de dentro de um clique e SEM espera antes de exportarParaGoogleDocs: a copia e pedida ainda no gesto do
+// usuario (o modulo ja foi carregado quando o botao apareceu) e a aba so abre depois da copia. Se a copia nao puder
+// ser feita nesse clique (Firefox sem a API assincrona, preparo demorado), o HTML pronto vai para um botao de aviso
+// que copia e abre a aba dentro de um clique novo.
+function executarExportacaoGoogleDocsPro(icon) {
+    var iconeOriginal = 'fab fa-google-drive';
+    var ifrVisualizacao = $($ifrVisualizacao).contents();
+    var origDoc = ifrVisualizacao.find($ifrArvoreHtml).contents()[0];
+    if (!origDoc || !origDoc.body) {
+        mostrarAvisoExportacaoDoc('N\u00E3o foi poss\u00EDvel ler o documento. Aguarde ele carregar e tente de novo.', true);
+        return;
+    }
+    if (typeof SeiProExportarDoc === 'undefined') {
+        icon.attr('class','fas fa-spinner fa-spin');
+        carregarScriptsExportacaoDoc(['js/lib/sei-pro-exportar-doc.js'], function() {
+            icon.attr('class', iconeOriginal);
+            if (typeof SeiProExportarDoc === 'undefined') { avisoFalhaCarregarExportacaoDocPro(); return; }
+            executarExportacaoGoogleDocsPro(icon);
+        }, function() {
+            icon.attr('class', iconeOriginal);
+            avisoFalhaCarregarExportacaoDocPro();
+        });
+        return;
+    }
     icon.attr('class','fas fa-spinner fa-spin');
-
-    var executar = function() {
-        if (!origDoc || !origDoc.body || typeof SeiProExportarDoc === 'undefined') {
-            icon.attr('class','fab fa-google-drive');
-            return;
-        }
-        SeiProExportarDoc.exportarParaGoogleDocs(origDoc)
-            .then(function(res) {
-                if (res && res.copiado) {
-                    icon.attr('class','fas fa-thumbs-up');
-                    mostrarAvisoExportacaoDoc('Documento copiado com formatacao! Pressione Ctrl+V na aba do Google Docs.', false);
-                } else {
-                    mostrarAvisoExportacaoDoc('Nao foi possivel copiar o documento para a area de transferencia.', true);
-                }
-                setTimeout(function(){ icon.attr('class','fab fa-google-drive'); }, 1200);
-            })
-            .catch(function(err) {
-                console.error('SEI Pro: erro ao exportar para Google Docs', err);
-                mostrarAvisoExportacaoDoc('Erro ao preparar documento para o Google Docs.', true);
-                icon.attr('class','fab fa-google-drive');
-            });
-    };
-
-    var libs = [];
-    if (typeof SeiProExportarDoc === 'undefined') libs.push('js/lib/sei-pro-exportar-doc.js');
-    carregarScriptsExportacaoDoc(libs, executar);
+    SeiProExportarDoc.exportarParaGoogleDocs(origDoc)
+        .then(function(res) {
+            icon.attr('class', iconeOriginal);
+            if (res.copiado && res.aberto) {
+                mostrarAvisoExportacaoDoc('Documento copiado com formata\u00E7\u00E3o! Pressione Ctrl+V na aba do Google Docs.', false);
+            } else if (res.copiado) {
+                confirmaBoxPro('Documento copiado com formata\u00E7\u00E3o, mas o navegador bloqueou a abertura do Google Docs. Clique em <b>Abrir o Google Docs</b> e cole com Ctrl+V.',
+                    function() { abrirGoogleDocsExportacaoPro(); }, 'Abrir o Google Docs');
+            } else {
+                confirmaBoxPro('O documento est\u00E1 pronto para o Google Docs. Clique em <b>Copiar e abrir o Google Docs</b> e, na nova aba, cole com Ctrl+V.',
+                    function() { copiarEAbrirGoogleDocsPro(res.htmlCompleto, res.textoPlano); }, 'Copiar e abrir o Google Docs');
+            }
+        })
+        .catch(function(err) {
+            console.error('SEI Pro: erro ao exportar para Google Docs', err);
+            icon.attr('class', iconeOriginal);
+            mostrarAvisoExportacaoDoc('Erro ao preparar o documento para o Google Docs.', true);
+        });
+}
+// Dentro do clique do aviso: copia sincrona (execCommand, funciona no Firefox) e so depois abre a aba.
+function copiarEAbrirGoogleDocsPro(html, textoPlano) {
+    if (!SeiProExportarDoc.copiarRichTextSincrono(html, textoPlano)) {
+        mostrarAvisoExportacaoDoc('N\u00E3o foi poss\u00EDvel copiar o documento para a \u00E1rea de transfer\u00EAncia. Use o bot\u00E3o Baixar documento (DOCX) e abra o arquivo no Google Docs.', true);
+        return;
+    }
+    abrirGoogleDocsExportacaoPro();
+}
+function abrirGoogleDocsExportacaoPro() {
+    if (SeiProExportarDoc.abrirGoogleDocs()) {
+        mostrarAvisoExportacaoDoc('Documento copiado com formata\u00E7\u00E3o! Pressione Ctrl+V na aba do Google Docs.', false);
+    } else {
+        mostrarAvisoExportacaoDoc('Documento copiado, mas o navegador bloqueou a nova aba. Permita pop-ups para o SEI ou abra docs.new e cole com Ctrl+V.', true);
+    }
 }
 function setHtmlProtocoloAlterar() {
     var ifrVisualizacao = getContentsVisualizacaoPro();
@@ -5137,16 +5147,19 @@ function setHtmlProtocoloAlterar() {
                         '       <input type="text" id="txtDtaGeracaoExibir" name="txtDtaGeracaoExibir" class="infraText infraReadOnly" readonly="readonly" value="'+ifrVisualizacao.find('#hdnDtaGeracao').val()+'">'+
                         '    </div>'+
                         '</div>';
-            ifrVisualizacao.find('#divInfraBarraComandosSuperior').after(html);
+            htmlPro(ifrVisualizacao.find('#divInfraBarraComandosSuperior'), html, 'after');
     }
 
     if (form.length > 0 && ifrVisualizacao.find('#txtDescricao').length ) {
         ifrVisualizacao.find('div.urgentePro').remove();
         if (NAMESPACE_SPRO == 'SEI Pro Lab') {
             ifrVisualizacao.find('div.trancadoPro').remove();
-            ifrVisualizacao.find('#txtDescricao').css('width','80%').attr('data-oldtext',ifrVisualizacao.find('#txtDescricao').val()).after('<div class="trancadoPro" style="right: 11%;top: 10px;" onclick="parent.addTrancadPro(this)" onmouseover="return infraTooltipMostrar(\'Adicionar/remover marca de Trancamento\');" onmouseout="return infraTooltipOcultar();"></div>').after('<div class="urgentePro" style="right: 15%;top: 10px;" onclick="parent.addUrgentPro(this)" onmouseover="return infraTooltipMostrar(\'Adicionar/remover marca de Urg\u00EAncia\');" onmouseout="return infraTooltipOcultar();"></div>');
+            // A ordem importa: trancado entra logo depois do campo e o urgente entre os dois, como o .after() encadeado fazia.
+            var txtDescricaoPro = ifrVisualizacao.find('#txtDescricao').css('width','80%').attr('data-oldtext',ifrVisualizacao.find('#txtDescricao').val());
+            htmlPro(txtDescricaoPro, '<div class="trancadoPro" style="right: 11%;top: 10px;" data-spro-click="parent.addTrancadPro" data-spro-tip="Adicionar/remover marca de Trancamento"></div>', 'after');
+            htmlPro(txtDescricaoPro, '<div class="urgentePro" style="right: 15%;top: 10px;" data-spro-click="parent.addUrgentPro" data-spro-tip="Adicionar/remover marca de Urg\u00EAncia"></div>', 'after');
         } else {
-            ifrVisualizacao.find('#txtDescricao').css('width','86%').attr('data-oldtext',ifrVisualizacao.find('#txtDescricao').val()).after('<div class="urgentePro" style="right: 11%;top: 10px;" onclick="parent.addUrgentPro(this)" onmouseover="return infraTooltipMostrar(\'Adicionar/remover marca de Urg\u00EAncia\');" onmouseout="return infraTooltipOcultar();"></div>');
+            htmlPro(ifrVisualizacao.find('#txtDescricao').css('width','86%').attr('data-oldtext',ifrVisualizacao.find('#txtDescricao').val()), '<div class="urgentePro" style="right: 11%;top: 10px;" data-spro-click="parent.addUrgentPro" data-spro-tip="Adicionar/remover marca de Urg\u00EAncia"></div>', 'after');
         }
         formControlerAlterarProcesso(ifrVisualizacao);
     }
@@ -5211,7 +5224,7 @@ function loadDocVideoPro(linkFile, ifrVisualizacao) {
                     '    </video>'+
                     '</div>';
     ifrVisualizacao.find('#divVideo').remove();
-    ifrVisualizacao.find(divInformacao).after(divVideo);
+    htmlPro(ifrVisualizacao.find(divInformacao), divVideo, 'after');
     ifrVisualizacao.find('#divVideo video').on('loadedmetadata', function(event) {
           this.currentTime = 0;
     });
@@ -5246,8 +5259,8 @@ function loadingButtonConfirm(check) {
     if (btnConfirm.is(':visible')) {
         var oldText = (typeof btnConfirm.data('text') == 'undefined') ? btnConfirm.data('text', btnConfirm.text()) : btnConfirm.data('text');
             oldText = btnConfirm.data('text');
-        var html = (check) ? '<i class="fas fa-sync fa-spin cinzaColor"></i>' : oldText;
-        btnConfirm.removeClass('ui-state-active').html(html);
+        btnConfirm.removeClass('ui-state-active');
+        if (check) { htmlPro(btnConfirm, '<i class="fas fa-sync fa-spin cinzaColor"></i>'); } else { btnConfirm.text(oldText); }
         if (check) { btnConfirm.addClass('loading') } else { btnConfirm.removeClass('loading') }
     } 
 }
@@ -5256,7 +5269,7 @@ function checkLimitText(this_) {
     var maxlength = _this.attr('maxlength');
     var currentLength = (_this.is('textarea')) ? _this.val().length : _this.text().trim().length;
     var textCount = (currentLength >= maxlength) ? 'Voc\u00EA atingiu o n\u00FAmero m\u00E1ximo de caracteres.' : (maxlength - currentLength)+' caracteres restantes';
-    _this.closest('div').find('.countLimit').html(textCount);
+    _this.closest('div').find('.countLimit').text(textCount);
     // console.log(this_, maxlength, textCount, _this.closest('div').find('.countLimit'));
 }
 function followSelecionarItens(this_) {
@@ -5328,7 +5341,7 @@ function updateCountnewFiltro(newArray) {
         max = (typeof max !== 'undefined') ? max : 0;
     var index = (typeof newArray !== 'undefined' && newArray.length > 0 && max > 0) ? max-newArray.length : 0;
     var i = (index >  0 && max > 0) ? index+'/'+max : '';
-    $('#newFiltroCounter').html(i);
+    $('#newFiltroCounter').text(i);
 }
 function getDadosProcedimentosControlar() {
     var newArrayIDProcedimentos = []
@@ -5533,7 +5546,7 @@ function getDadosHistoricoPro(listProc, fullHistory = false, callback = false) {
     if (!checkProcessoSigiloso()) {
         var href = 'controlador.php?acao=procedimento_trabalhar&id_procedimento='+String(listProc.id_procedimento);
         $.ajax({ url: href }).done(function (html) {
-            let $html = $(html);
+            let $html = lerHtmlPro(html);
             var urlArvore = $html.find("#ifrArvore").attr('src');
             //loopIDProcedimentos();
             $.ajax({ url: urlArvore }).done(function (htmlArvore) {
@@ -5553,7 +5566,7 @@ function getLinksArvoreAjax(htmlArvore) {
         $.each(htmlArvore.split('\n'), function(ind, val){
             if (val.indexOf('Nos[0].acoes = ') !== -1) {
                 var barraControle = val.trim().replace("Nos[0].acoes = '",'').slice(0,-2);
-                $('<div>'+barraControle+'</div>').find(parent.isNewSEI ? 'a[href*="controlador.php?acao="]' : 'a.botaoSEI').each(function(){ 
+                lerHtmlPro('<div>'+barraControle+'</div>').find(parent.isNewSEI ? 'a[href*="controlador.php?acao="]' : 'a.botaoSEI').each(function(){ 
                     if (typeof $(this).attr('href') !== 'undefined' && $(this).attr('href') != '#') { 
                         links.push({name: $(this).find('img').attr('title'), url: $(this).attr('href')}); 
                     }
@@ -5599,28 +5612,28 @@ function getDadosHistoricoUrlPro(urlHistorico, listProc, fullHistory = false, ca
     $.ajax({ url: urlHistorico }).fail(function () {
         if (fullHistory) registrarColetaHistoricoPro(listProc.tokenColetaHistorico, true);
     }).done(function (htmlHistorico) {
-        if (fullHistory && $(htmlHistorico).find('#frmProcedimentoHistorico').length == 0) {
+        if (fullHistory && lerHtmlPro(htmlHistorico).find('#frmProcedimentoHistorico').length == 0) {
             // Resposta que nao e o historico (sessao expirada, erro): nada foi alterado na sessao do SEI.
             registrarColetaHistoricoPro(listProc.tokenColetaHistorico, true);
             return;
         }
-        if(($(htmlHistorico).find('.infraAreaPaginacao').html() || '').trim() != '') {
-            var pg = ($(htmlHistorico).find('#selInfraPaginacaoSuperior').length > 0) ? $(htmlHistorico).find('#selInfraPaginacaoSuperior option').length-1 : 1;
+        if((lerHtmlPro(htmlHistorico).find('.infraAreaPaginacao').html() || '').trim() != '') {
+            var pg = (lerHtmlPro(htmlHistorico).find('#selInfraPaginacaoSuperior').length > 0) ? lerHtmlPro(htmlHistorico).find('#selInfraPaginacaoSuperior option').length-1 : 1;
             if (fullHistory) {
                 // Como no ramo resumido abaixo, o acumulador comeca vazio: sem isso cada consulta
                 // completa somava as anteriores e o historico saia duplicado (26 -> 52 andamentos).
                 andamentoPaginacaoTemp = [];
-                getDadosHistoricoPaginacao($(htmlHistorico), listProc, 0, pg, fullHistory, callback, acompanhamentoEsp);
+                getDadosHistoricoPaginacao(lerHtmlPro(htmlHistorico), listProc, 0, pg, fullHistory, callback, acompanhamentoEsp);
             } else {
-                andamentoPaginacaoTemp = getArrayHistorico($(htmlHistorico));
-                getDadosHistoricoPaginacao($(htmlHistorico), listProc, 1, pg, fullHistory, callback, acompanhamentoEsp);
+                andamentoPaginacaoTemp = getArrayHistorico(lerHtmlPro(htmlHistorico));
+                getDadosHistoricoPaginacao(lerHtmlPro(htmlHistorico), listProc, 1, pg, fullHistory, callback, acompanhamentoEsp);
             }
         } else {
             if (fullHistory) {
                 andamentoPaginacaoTemp = [];
-                getDadosHistoricoPaginacao($(htmlHistorico), listProc, 0, 1, fullHistory, callback, acompanhamentoEsp);
+                getDadosHistoricoPaginacao(lerHtmlPro(htmlHistorico), listProc, 0, 1, fullHistory, callback, acompanhamentoEsp);
             } else {
-                var andamento = getArrayHistorico($(htmlHistorico));
+                var andamento = getArrayHistorico(lerHtmlPro(htmlHistorico));
                 var listAndamento = {historico_completo: false, processo: listProc.processo, id_procedimento: listProc.id_procedimento, andamento: andamento};
                 if (!callback) {
                     loopIDProcedimentos();
@@ -5699,7 +5712,7 @@ function getDadosHistoricoPaginacao(html, listProc, index, max, fullHistory = fa
                 restaurarPaginacaoHistoricoPro(formOriginal, function () { registrarColetaHistoricoPro(listProc.tokenColetaHistorico, true); });
             }
         }).done(function (htmlHistorico) {
-            var $htmlHistorico = $(htmlHistorico);
+            var $htmlHistorico = lerHtmlPro(htmlHistorico);
             var andamento = getArrayHistorico($htmlHistorico);
             // O total de paginas veio da primeira consulta, a do historico RESUMIDO (o GET do "Consultar
             // Andamento"), mas aqui o tipo pedido e o completo, que tem muito mais paginas (SEI 5.0.4 da
@@ -5848,7 +5861,7 @@ function aguardarColetaHistoricoPro(ifrView, esperas = 180, restaurou = false) {
     if (!win) return;
     if (ifrView.find('#avisoColetaHistoricoPro').length == 0) {
         ifrView.find('#tblHistorico, .infraAreaPaginacao, #ancTipoHistorico, #ancTipoHistoricoTotal').css('visibility', 'hidden');
-        ifrView.find('.infraAreaTabela').first().before('<div id="avisoColetaHistoricoPro" style="margin: 10px 0;font-size: 1em;"><i class="fas fa-sync fa-spin" style="margin-right: 5px;"></i> Aguarde... o '+NAMESPACE_SPRO+' est&aacute; consultando o hist&oacute;rico do processo.</div>');
+        htmlPro(ifrView.find('.infraAreaTabela').first(), '<div id="avisoColetaHistoricoPro" style="margin: 10px 0;font-size: 1em;"><i class="fas fa-sync fa-spin" style="margin-right: 5px;"></i> Aguarde... o '+NAMESPACE_SPRO+' est&aacute; consultando o hist&oacute;rico do processo.</div>', 'before');
     }
     if (esperas > 0 && lerColetasHistoricoPro().some(coletaHistoricoAtivaPro)) {
         setTimeout(function () {
@@ -5955,6 +5968,10 @@ function initTablePaginacaoHistorico() {
         getTablePaginacao(ifrView, '#frmProcedimentoHistorico', '#tblHistorico', 1);
     }
 }
+// "Cancelar" da remocao de paginacao: pela janela do processo, como o parent.getJanelaProcessoPro() de antes.
+function cancelarPaginacaoPro(el) {
+    getJanelaProcessoPro().cancelTablePaginacao(el);
+}
 function getTablePaginacao(ifrView, formID, tableID, index) {
     if (ifrView.find('.infraAreaPaginacao a').length > 0 && typeof window.tablepaginacao_cancel == 'undefined') {
         var form = ifrView.find(formID);
@@ -5983,22 +6000,23 @@ function getTablePaginacao(ifrView, formID, tableID, index) {
             data: param,
             url: href
         }).done(function (html) {
-            let $html = $(html);
+            let $html = lerHtmlPro(html);
             var tr = $html.find(tableID+' tbody').find('tr').not('.infraTrOrdenacao');
                 if(tr.length > 0) {
                     tr.each(function(index){
                         if ($(this).find('th').length == 0 && !$(this).find('td').hasClass('infraTdSetaOrdenacao')) {
                             if ($(this).find('input.infraCheckbox').length > 0) {
-                                $(this).find('input.infraCheckbox').attr('disabled', true).closest('td').attr('onmouseout','return infraTooltipOcultar()').attr('onmouseover','return infraTooltipMostrar(\'Desative a op\u00E7\u00E3o "Remover pagina\u00E7\u00E3o de processos" nas configura\u00E7\u00F0es do '+NAMESPACE_SPRO+' para utilizar esta sele\u00E7\u00E3o\')');
+                                $(this).find('input.infraCheckbox').attr('disabled', true).closest('td').attr('data-spro-tip', 'Desative a op\u00E7\u00E3o "Remover pagina\u00E7\u00E3o de processos" nas configura\u00E7\u00F0es do '+NAMESPACE_SPRO+' para utilizar esta sele\u00E7\u00E3o');
                             }
-                            ifrView.find(tableID+' tbody').append($(this)[0].outerHTML);
+                            // A linha vem do documento inerte da resposta: e movida, nao reparseada (P4).
+                            ifrView.find(tableID+' tbody').append(this);
                         }
                     });
                     getTablePaginacao(ifrView, formID, tableID, index+1);
                     var caption = ifrView.find(tableID).find('caption.infraCaption');
                     var nrRegistros = caption.text();
                         nrRegistros = (nrRegistros.indexOf('-') !== -1) ? nrRegistros.split('-')[0].trim()+'):' : nrRegistros;
-                        caption.html('<span>'+nrRegistros+'</span>');
+                        htmlPro(caption, '<span>'+nrRegistros+'</span>');
                 } else {
                     param['hdnInfraPaginaAtual'] = 0;
                     $.ajax({  method: 'POST', data: param, url: href });
@@ -6008,7 +6026,7 @@ function getTablePaginacao(ifrView, formID, tableID, index) {
                 }
         });
         if (ifrView.find('.loadRemovePag').length == 0) {
-            ifrView.find('.infraAreaPaginacao').prepend('<label class="loadRemovePag" style="float: right;margin-right: 30px;"><i class="fas fa-sync fa-spin"></i> Removendo pagina\u00E7\u00E3o... <a href="javascript:void(0);" style="font-size: 1em;" onclick="parent.getJanelaProcessoPro().cancelTablePaginacao(this)"><i class="fas fa-times" style="text-decoration: underline;"></i> Cancelar</a></label>');
+            htmlPro(ifrView.find('.infraAreaPaginacao'), '<label class="loadRemovePag" style="float: right;margin-right: 30px;"><i class="fas fa-sync fa-spin"></i> Removendo pagina\u00E7\u00E3o... <a href="javascript:void(0);" style="font-size: 1em;" data-spro-click="cancelarPaginacaoPro"><i class="fas fa-times" style="text-decoration: underline;"></i> Cancelar</a></label>', 'prepend');
         }
     }
 }
@@ -6057,6 +6075,18 @@ function getBlocoProcessoHistorico() {
     return blocoProcesso;
 }
 function initGanttHistoryProc(TimeOut = 9000) {
+    // Gantt novo (js/init_processo_arvore.js, SEI Pro Lab): o modal e dele. O quadro da arvore marca o proprio <html> e escuta
+    // o pedido no proprio documento (o content script mora no mundo isolado desse quadro).
+    if (TimeOut == 9000) {
+        try {
+            var ifrGanttPro = getJanelaProcessoPro().document.getElementById('ifrArvore');
+            var docGanttPro = ifrGanttPro && ifrGanttPro.contentDocument;
+            if (docGanttPro && docGanttPro.documentElement.hasAttribute('data-seipro-processo-gantt')) {
+                docGanttPro.dispatchEvent(new CustomEvent('spro-processo-gantt-abrir'));
+                return;
+            }
+        } catch (e) {}
+    }
     if (TimeOut <= 0) {
         // Sem o Gantt nao ha o que abrir: troca o "Aguarde..." por um aviso em vez de deixa-lo na tela.
         alertaBoxPro('Error', 'exclamation-triangle', 'N\u00E3o foi poss\u00EDvel carregar o hist\u00F3rico de tramita\u00E7\u00E3o do processo. Recarregue a p\u00E1gina e tente novamente.');
@@ -6354,7 +6384,6 @@ function filterTagTable(this_) {
         });
         */
        
-        updateCountTableFav();
         th_head.find('.tablesorter-header-inner').append(htmlFilter);
         setOptionsPro('filterTag_'+typeTable, tagName_);
         infraTooltipOcultar();
@@ -6439,11 +6468,6 @@ function saveFollowDesc(this_, mode) {
                     kanban_item.find('span.info').text(value);
                     kanban_item.find('span.info_txt input').val(value);
             }
-        } else if (mode == 'fav') {
-            var storeFavorites = getStoreFavoritePro();
-            var favoriteIndex = (id_procedimento) ? storeFavorites.favorites.findIndex((obj => obj.id_procedimento == id_procedimento)) : index;
-                storeFavorites['favorites'][favoriteIndex].descricao = value;
-                localStorageStorePro('configDataFavoritesPro', storeFavorites);
         }
     }
 }
@@ -6472,9 +6496,6 @@ function editFollowDesc(this_, mode) {
 function keyFollowDesc(e, mode) {
     if(e.which == 13) {
         parent.saveFollowDesc(e.target || e.srcElement, mode);
-        if (mode == 'fav') {
-            saveConfigFav();
-        }
     }
 }
 function showFollowEtiqueta(this_, status, mode) {
@@ -6506,11 +6527,6 @@ function showFollowEtiqueta(this_, status, mode) {
         td.find('.info_tags_follow_txt').show().find('input.tag-input').focus().trigger('click').after(btnClose);
         addOptionsEtiqueta(this_, mode);
     } 
-    setTimeout(function(){ 
-        if (status == 'close' && mode == 'fav' && !_this.closest('tr').find('.content_desc span.info_txt').is(':visible')) {
-            saveConfigFav();
-        }
-    }, 500);
     if ($($ifrVisualizacao).length > 0) {
         // o tooltip foi aberto no frame do formulario (aninhado no SEI 4.1+)
         var janelaTooltip = getIframeVisualizacaoPro()[0].contentWindow;
@@ -6530,13 +6546,13 @@ function checkEtiquetaPriority(this_) {
         tr.removeClass('urgenteBoxDisplay').removeClass('importanteBoxDisplay');
     }
 }
-// Favoritos novos (pacote Lab) nao carregam sei-pro-favoritos.js: sem getStoreFavoritePro, etiquetas dos Projetos usam a lista vazia.
+// O Favoritos (modulo TS) guarda as proprias etiquetas: so o modo 'ativ' (Atividades) usa esta lista.
 function getColorTags(mode) {
     var colorTags = (mode == 'ativ') 
             ? (typeof arrayConfigAtivUnidade !== 'undefined' && arrayConfigAtivUnidade !== null && typeof arrayConfigAtivUnidade.config !== 'undefined' && arrayConfigAtivUnidade.config !== null && typeof arrayConfigAtivUnidade.config.etiquetas !== 'undefined' && arrayConfigAtivUnidade.config.etiquetas !== null) 
                 ? arrayConfigAtivUnidade.config.etiquetas.config.colortags
                 : []
-            : (typeof getStoreFavoritePro === 'function' ? getStoreFavoritePro() : {favorites: [], config: {colortags: []}}).config.colortags;
+            : [];
         colorTags = (typeof colorTags !== 'undefined') ? colorTags : [];
     return colorTags;
 }
@@ -6577,7 +6593,6 @@ function selectIconEtiqueta(this_, tagName, mode) {
                 ? $('.tableAtividades tbody, .atividadeInfo') 
                 : $('.kanbanAtividade, .atividadeInfo')
             : $('.tableFavoritos tbody');
-        table = (getContentsVisualizacaoPro().find('.favoritosLabelOptions').length > 0) ? getContentsVisualizacaoPro().find('.favoritosLabelOptions table') : table;
         table = (mode == 'options') ? $('#dialogBoxPro') : table;
     var icon = $(this_).find('.iconListTxt').text();
     var value = table.find('.tag_text.tagTableText_'+tagName).data('colortag');
@@ -6604,7 +6619,7 @@ function saveConfigEtiqueta(name, value, icon, mode) {
     var storeEtiqueta = (mode == 'ativ') 
             ? (typeof arrayConfigAtivUnidade.config !== 'undefined' && typeof arrayConfigAtivUnidade.config.etiquetas !== 'undefined') 
                 ? arrayConfigAtivUnidade.config.etiquetas : {config: {colortags: []}}
-            : (typeof getStoreFavoritePro === 'function' ? getStoreFavoritePro() : {favorites: [], config: {colortags: []}});
+            : {favorites: [], config: {colortags: []}};
             // console.log(storeEtiqueta);
     var colorTags = (Object.keys(storeEtiqueta).length > 0 && typeof storeEtiqueta.config.colortags !== 'undefined') 
                         ? storeEtiqueta.config.colortags : [];
@@ -6625,8 +6640,6 @@ function saveConfigEtiqueta(name, value, icon, mode) {
             console.log(itemPushConfig, arrayConfigAtivUnidade['config']);
         }
         getServerAtividades({action: 'edit_etiqueta_config', config_etiquetas: arrayConfigAtivUnidade['config']['etiquetas']}, 'edit_etiqueta_config');
-    } else if (mode == 'fav') {
-        localStorageStorePro('configDataFavoritesPro', storeEtiqueta);
     }
 }
 function saveFollowEtiqueta() {
@@ -6674,12 +6687,6 @@ function saveFollowEtiqueta() {
             if (atividadeIndex != -1) {
                 tableConfigList.atividades[atividadeIndex].etiquetas = tags;
             }
-        } else if (mode == 'fav') {
-            var storeFavorites = getStoreFavoritePro();
-            var id_procedimento = parseInt($(this).closest('tr').data('id_procedimento'));
-            var favoriteIndex = storeFavorites.favorites.findIndex((obj => obj.id_procedimento == id_procedimento));
-            storeFavorites['favorites'][favoriteIndex].etiquetas = tags;
-            localStorageStorePro('configDataFavoritesPro', storeFavorites);
         }
         infraTooltipOcultar();
     }
@@ -6690,7 +6697,7 @@ function normalizeNameTag(tag) {
 function sugestEtiquetaPro(mode) {
     return (mode == 'ativ') 
         ? (typeof arrayConfigAtividades.etiquetas !== 'undefined' ? arrayConfigAtividades['etiquetas']['list'] : [])
-        : uniqPro($.map((typeof getStoreFavoritePro === 'function' ? getStoreFavoritePro() : {favorites: [], config: {colortags: []}})['favorites'], function (value) { return value.etiquetas; }));
+        : [];
 }
 function getHtmlEtiqueta(name, mode) {
     var colorTags = getColorTags(mode);
@@ -6717,15 +6724,22 @@ function getDatesPreview(config, dateduepreview=false) {
     var resultDateDate = (resultDate.date != '') ? moment(resultDate.date, formatDate).format(displayFormat) : resultDate.date;
     var displayDueText = (typeof config.displaydue_txt === 'undefined') ? 'Vencimento:' : config.displaydue_txt;
     var displayTipText = (config.displaytip) ? '<br>'+config.displaytip : '';
-    var displayModeTip = (config.displaydue) 
-                            ? 'infraTooltipMostrar(\'Criado '+resultDate.dateref+' ('+resultDateDate+') '+displayTipText+'\', \''+displayDueText+' '+resultDate.duedate+'\')' 
-                            : 'infraTooltipMostrar(\''+displayDueText+' '+resultDate.duedate+' '+displayTipText+'\', \''+resultDate.duecalcref+'\')';
-        displayModeTip = (config.deliverydoc) 
-                            ? 
-                            (config.dateDue !== null) 
-                                ? 'infraTooltipMostrar(\'Avalia\u00E7\u00E3o at\u00E9 '+resultDate.duedate+' ('+resultDate.duecalcref+') '+displayTipText+'\', \''+displayDueText+' '+moment(resultDate.date, formatDate).format(displayFormat)+'\')' 
-                                : 'infraTooltipMostrar(\''+config.displaytip+'\',\''+displayDueText+' '+moment(resultDate.date, formatDate).format(displayFormat)+'\')' 
-                            : displayModeTip;
+    // Texto e titulo do tooltip (antes, os dois argumentos de um infraTooltipMostrar inline).
+    var tipTexto, tipTitulo;
+    if (config.deliverydoc && config.dateDue !== null) {
+        tipTexto = 'Avalia\u00E7\u00E3o at\u00E9 '+resultDate.duedate+' ('+resultDate.duecalcref+') '+displayTipText;
+        tipTitulo = displayDueText+' '+moment(resultDate.date, formatDate).format(displayFormat);
+    } else if (config.deliverydoc) {
+        tipTexto = config.displaytip;
+        tipTitulo = displayDueText+' '+moment(resultDate.date, formatDate).format(displayFormat);
+    } else if (config.displaydue) {
+        tipTexto = 'Criado '+resultDate.dateref+' ('+resultDateDate+') '+displayTipText;
+        tipTitulo = displayDueText+' '+resultDate.duedate;
+    } else {
+        tipTexto = displayDueText+' '+resultDate.duedate+' '+displayTipText;
+        tipTitulo = resultDate.duecalcref;
+    }
+    var atributosTip = 'data-spro-tip="'+atributoPro(tipTexto)+'" data-spro-tip-titulo="'+atributoPro(tipTitulo)+'"';
     var displayMode = (config.displaydue) ? resultDate.duecalcref : resultDate.dateref;
     var htmlDateDueBox = ((config.duedate || config.duesetdate) && resultDate.duecalcref != '' && dateduepreview) ? '<div class="infraTooltipPro" style="margin-top: 20px;"><strong>'+resultDate.duecalcref+'</strong>Vencimento em: '+resultDate.duedate+'</div>' : '';
     var htmlProgress = getProgressPreview(config);
@@ -6744,14 +6758,17 @@ function getDatesPreview(config, dateduepreview=false) {
         tagName = (typeof config.paused !== 'undefined' && config.paused) ? { name: 'Pausada', value: 'date_pausado', color: '#f1ecdd' } : tagName;
         tagName = (typeof config.senddoc !== 'undefined' && config.senddoc) ? { name: 'Arquivada', value: 'date_enviado', color: '#ececec' } : tagName;
         tagName = (typeof config.nametag !== 'undefined' && config.nametag) ? config.nametag : tagName;
+    // A acao chega como "fn(this)" (parent.filterTagView(this), addControlePrazo(this)): vira o nome, e o
+    // despachante passa o elemento, como o this do onclick.
     var tagAction = (typeof config.action !== 'undefined' && config.action != '') ? config.action : 'parent.filterTagView(this)';
+        tagAction = String(tagAction).replace(/\(\s*this\s*\)\s*;?\s*$/, '');
     var htmlDateDue = (config.duedate || config.duesetdate) 
                         ? (resultDate.alertdate) 
-                            ? '<span class="dateBoxIcon" onmouseover="return '+displayModeTip+';" onmouseout="return infraTooltipOcultar();"><i class="'+(config.displayicon ? config.displayicon : 'fas fa-exclamation-triangle vermelhoColor')+'" style="padding-right: 3px; cursor: pointer; font-size: 12pt;"></i></span>' 
-                            : '<span class="dateBoxIcon" onmouseover="return '+displayModeTip+';" onmouseout="return infraTooltipOcultar();">'+htmlProgress+'<i class="'+iconDateClass+'" style="color: '+iconDateColor+'; padding-right: 3px; cursor: pointer; font-size: 12pt;"></i></span>' 
+                            ? '<span class="dateBoxIcon" '+atributosTip+'><i class="'+(config.displayicon ? config.displayicon : 'fas fa-exclamation-triangle vermelhoColor')+'" style="padding-right: 3px; cursor: pointer; font-size: 12pt;"></i></span>' 
+                            : '<span class="dateBoxIcon" '+atributosTip+'>'+htmlProgress+'<i class="'+iconDateClass+'" style="color: '+iconDateColor+'; padding-right: 3px; cursor: pointer; font-size: 12pt;"></i></span>' 
                         : '<i class="'+iconDate+'" style="color: #777; padding-right: 3px; font-size: 12pt;"></i>';
     // console.log('getDatesPreview',resultDate);
-   return '<span class="dateboxDisplay tagTableText_'+tagName.value+' '+backgroundDiv+'" data-duesetdate="'+config.duesetdate+'" data-colortag="'+tagName.color+'" data-tagname="'+tagName.value+'" data-nametag="'+tagName.name+'" data-time-sorter="'+resultDate.date+'" data-type="date" onclick="'+tagAction+'">'+htmlDateDue+' '+displayMode+'</span>'+htmlDateDueBox;
+   return '<span class="dateboxDisplay tagTableText_'+tagName.value+' '+backgroundDiv+'" data-duesetdate="'+config.duesetdate+'" data-colortag="'+tagName.color+'" data-tagname="'+tagName.value+'" data-nametag="'+tagName.name+'" data-time-sorter="'+resultDate.date+'" data-type="date" data-spro-click="'+atributoPro(tagAction)+'">'+htmlDateDue+' '+displayMode+'</span>'+htmlDateDueBox;
 }
 function calculeDatesDurationTemplate() {
     var duration = this.duration;
@@ -6820,14 +6837,6 @@ function getDateSemantic(config) {
     
     return {date: config.date, dateref: frowNow, duedate: duedate.format(displayFormat), alertdate: alertdate, calcalert: calcalert, duecalcref: duecalcref};
 }
-function configDatesPreview() {
-    var config = getConfigDatesFav();
-    if (config.selectdoc) { configDatesSetUpdate() }
-        config.dateTo = moment().format('YYYY-MM-DD');
-    var htmlDatePreview = getDatesPreview(config, true);
-        $('#dateboxPreview').show().html(htmlDatePreview);
-        //console.log(config);
-}
 function getProgressPreview(config) {
     var max = moment(config.dateDue, 'YYYY-MM-DD').diff(moment(config.date, 'YYYY-MM-DD'), 'days');
     var progress = moment().diff(moment(config.date, 'YYYY-MM-DD'), 'days');
@@ -6884,7 +6893,7 @@ function updateTablePrazoProcesso() {
             
             var htmlDatePrazo = (datePrazo) ? getDatesPreview({date: datePrazo}) : false;
                 htmlDatePrazo = (datePrazoDue) ? getDatesPreview({date: datePrazoDue}) : htmlDatePrazo;
-                htmlDatePrazo = (htmlDatePrazo) ? $('<div>'+htmlDatePrazo+'</div>').find('.dateboxDisplay').html(): htmlDatePrazo;
+                htmlDatePrazo = (htmlDatePrazo) ? lerHtmlPro('<div>'+htmlDatePrazo+'</div>').find('.dateboxDisplay').html(): htmlDatePrazo;
 
             var dateSorter = (htmlDatePrazo) ? (datePrazo || datePrazoDue): '';
 
@@ -6905,15 +6914,14 @@ function updateTablePrazoProcesso() {
 }
 function openBoxIconsFA(action, nametag, mode) {
     var htmlBox = '<div id="listIconsFontAwesome">'+
-                  '    <input type="text" id="searchIconFA" onkeyup="filterIconsFA()" placeholder="Filtrar pelo nome...">';
+                  '    <input type="text" id="searchIconFA" data-spro-keyup="filterIconsFA" data-spro-args="'+argsPro()+'" placeholder="Filtrar pelo nome...">';
         $.each(listIconsFontAwesome, function(i,value){
-            htmlBox += '<span class="iconList" onclick="'+action+'(this, \''+nametag+'\', \''+mode+'\')"><i class="fas fa-'+value+' azulColor"></i> <span class="iconListTxt">'+value+'</span></span>';
+            htmlBox += '<span class="iconList" data-spro-click="'+atributoPro(action)+'" data-spro-args="'+argsPro('$el', nametag, mode)+'"><i class="fas fa-'+value+' azulColor"></i> <span class="iconListTxt">'+value+'</span></span>';
         });
         htmlBox += '</div>';
     
         resetDialogBoxPro('alertBoxPro');
-        alertBoxPro = $('#alertaBoxPro')
-            .html('<div>'+htmlBox+'</div>')
+        alertBoxPro = htmlPro($('#alertaBoxPro'), '<div>'+htmlBox+'</div>')
             .dialog({
                 title: "Icones",
                 close: function() { $('#listIconsFontAwesome').remove() },
@@ -6983,13 +6991,30 @@ function configFlashMenuTrPro(value, color, state, mode) {
             '           </td>'+
             '           <td>'+
             '               <div class="infraAncoraSigla">'+
-            '                   <input type="checkbox" data-name="'+value.name+'" onchange="changeFlashMenuPro(this, \''+mode+'\')" name="infraAncoraSigla" class="infraLinkOrgao" id="itemFlashMenu_'+index+'" tabindex="0" '+state+'>'+
+            '                   <input type="checkbox" data-name="'+value.name+'" data-spro-change="changeFlashMenuPro" data-spro-args="'+argsPro('$el', String(mode))+'" name="infraAncoraSigla" class="infraLinkOrgao" id="itemFlashMenu_'+index+'" tabindex="0" '+state+'>'+
             '                   <label class="infraAreaDados" for="itemFlashMenu_'+index+'"></label>'+
             '               </div>'+
             '           </td>'+
             '        </tr>';
 }
+// Tela nova (js/init_processo_arvore.js, SEI Pro Lab): o modulo processo/ escuta este pedido no documento do quadro da arvore e
+// confirma com um atributo no <html> dele, no mesmo instante. Sem a confirmacao (modulo ausente ou desligado) abre a janela abaixo.
+function abrirPersonalizarMenuNovoPro() {
+    try {
+        var ifrNovoPro = document.getElementById('ifrArvore');
+        var docNovoPro = ifrNovoPro && ifrNovoPro.contentDocument;
+        if (!docNovoPro || !docNovoPro.documentElement) return false;
+        docNovoPro.documentElement.removeAttribute('data-spro-pers-ack');
+        docNovoPro.dispatchEvent(new CustomEvent('spro-processo-personalizar-abrir'));
+        if (docNovoPro.documentElement.hasAttribute('data-spro-pers-ack')) {
+            docNovoPro.documentElement.removeAttribute('data-spro-pers-ack');
+            return true;
+        }
+    } catch (e) {}
+    return false;
+}
 function configFlashMenuPro(arrayLinksArvore) { 
+    if (abrirPersonalizarMenuNovoPro()) return;
     var selectedItensMenu = ( typeof localStorageRestorePro('configViewFlashMenuPro') !== 'undefined' && !$.isEmptyObject(localStorageRestorePro('configViewFlashMenuPro')) ) ? (function(l){ return Array.isArray(l) ? l.map(function(v){ return (v && v[0] == 'A\u00E7\u00F5es em lote') ? ['A\u00E7\u00F5es em Lote'] : v; }) : l; })(localStorageRestorePro('configViewFlashMenuPro')) : [['Incluir Documento'],['Consultar/Alterar Processo'],['Enviar Documento Externo'],['Atribuir Processo'],['Add/Remover Urg\u00EAncia']];
     var selectedItensDocMenu = ( typeof localStorageRestorePro('configViewFlashDocMenuPro') !== 'undefined' && !$.isEmptyObject(localStorageRestorePro('configViewFlashDocMenuPro')) ) ? localStorageRestorePro('configViewFlashDocMenuPro') : [['Copiar n\u00FAmero SEI'],['Copiar nome do documento'],['Copiar link do documento']];
     var selectedItensDocArvore = ( typeof localStorageRestorePro('configViewFlashDocArvorePro') !== 'undefined' && !$.isEmptyObject(localStorageRestorePro('configViewFlashDocArvorePro')) ) ? localStorageRestorePro('configViewFlashDocArvorePro') : [["Copiar n\u00FAmero SEI"],["Copiar link do documento"],["Duplicar documento"]];
@@ -7005,7 +7030,7 @@ function configFlashMenuPro(arrayLinksArvore) {
                     '   <div id="tabs_flashMenuPro">'+
                     '       <h3 style="font-weight: bold; color: #666;">'+
                     '          <div class="infraAncoraSigla" style="position: absolute;right: 30px;">'+
-                    '              <input type="checkbox" data-name="Ativar menu do processo" data-mode="menuproc" onchange="changeFlashMenuGeneralPro(this)" name="infraAncoraSigla" class="infraLinkOrgao optionFlashMenu" id="optionFlashMenu_proc" tabindex="0" '+(getOptionsPro('optionsFlashMenu_menuproc') == 'disabled' ? '' : 'checked')+'>'+
+                    '              <input type="checkbox" data-name="Ativar menu do processo" data-mode="menuproc" data-spro-change="changeFlashMenuGeneralPro" name="infraAncoraSigla" class="infraLinkOrgao optionFlashMenu" id="optionFlashMenu_proc" tabindex="0" '+(getOptionsPro('optionsFlashMenu_menuproc') == 'disabled' ? '' : 'checked')+'>'+
                     '              <label class="infraAreaDados" for="optionFlashMenu_proc"></label>'+
                     '          </div>'+
                     '          <i class="iconPopup fa fa-scroll cinzaColor"></i> Menu r\u00E1pido do processo'+
@@ -7031,7 +7056,7 @@ function configFlashMenuPro(arrayLinksArvore) {
         textBox +=  '   <div id="tabs_flashDocMenuPro">'+
                     '       <h3 style="font-weight: bold;color: #666;">'+
                     '          <div class="infraAncoraSigla" style="position: absolute;right: 30px;">'+
-                    '              <input type="checkbox" data-name="Ativar menu dos documentos" data-mode="menudoc" onchange="changeFlashMenuGeneralPro(this)" name="infraAncoraSigla" class="infraLinkOrgao optionFlashMenu" id="optionFlashMenu_doc" tabindex="0" '+(getOptionsPro('optionsFlashMenu_menudoc') == 'disabled' ? '' : 'checked')+'>'+
+                    '              <input type="checkbox" data-name="Ativar menu dos documentos" data-mode="menudoc" data-spro-change="changeFlashMenuGeneralPro" name="infraAncoraSigla" class="infraLinkOrgao optionFlashMenu" id="optionFlashMenu_doc" tabindex="0" '+(getOptionsPro('optionsFlashMenu_menudoc') == 'disabled' ? '' : 'checked')+'>'+
                     '              <label class="infraAreaDados" for="optionFlashMenu_doc"></label>'+
                     '          </div>'+
                     '          <i class="iconPopup fa fa-file cinzaColor"></i> Menu r\u00E1pido dos documentos'+
@@ -7060,7 +7085,7 @@ function configFlashMenuPro(arrayLinksArvore) {
         textBox +=  '   <div id="tabs_flashDocArvorePro">'+
                     '       <h3 style="font-weight: bold;color: #666;">'+
                     '          <div class="infraAncoraSigla" style="position: absolute;right: 30px;">'+
-                    '              <input type="checkbox" data-name="Ativar icones na arvore" data-mode="iconstree" onchange="changeFlashMenuGeneralPro(this)" name="infraAncoraSigla" class="infraLinkOrgao optionFlashMenu" id="optionFlashMenu_tree" tabindex="0" '+(getOptionsPro('optionsFlashMenu_iconstree') == 'disabled' ? '' : 'checked')+'>'+
+                    '              <input type="checkbox" data-name="Ativar icones na arvore" data-mode="iconstree" data-spro-change="changeFlashMenuGeneralPro" name="infraAncoraSigla" class="infraLinkOrgao optionFlashMenu" id="optionFlashMenu_tree" tabindex="0" '+(getOptionsPro('optionsFlashMenu_iconstree') == 'disabled' ? '' : 'checked')+'>'+
                     '              <label class="infraAreaDados" for="optionFlashMenu_tree"></label>'+
                     '          </div>'+
                     '          <i class="iconPopup fa fa-tree cinzaColor"></i> \u00CDcones r\u00E1pidos na \u00E1rvore'+
@@ -7085,7 +7110,7 @@ function configFlashMenuPro(arrayLinksArvore) {
         textBox +=  '   <div id="tabs_flashPanelArvorePro">'+
                     '       <h3 style="font-weight: bold;color: #666;">'+
                     '          <div class="infraAncoraSigla" style="position: absolute;right: 30px;">'+
-                    '              <input type="checkbox" data-name="Ativar painel de informa\u00E7\u00F5es na arvore" data-mode="panelinfo" onchange="changeFlashMenuGeneralPro(this)" name="infraAncoraSigla" class="infraLinkOrgao optionFlashMenu" id="optionFlashMenu_panelinfo" tabindex="0" '+(getOptionsPro('optionsFlashMenu_panelinfo') == 'disabled' ? '' : 'checked')+'>'+
+                    '              <input type="checkbox" data-name="Ativar painel de informa\u00E7\u00F5es na arvore" data-mode="panelinfo" data-spro-change="changeFlashMenuGeneralPro" name="infraAncoraSigla" class="infraLinkOrgao optionFlashMenu" id="optionFlashMenu_panelinfo" tabindex="0" '+(getOptionsPro('optionsFlashMenu_panelinfo') == 'disabled' ? '' : 'checked')+'>'+
                     '              <label class="infraAreaDados" for="optionFlashMenu_panelinfo"></label>'+
                     '          </div>'+
                     '          <i class="iconPopup fa fa-info-circle cinzaColor"></i> Painel de Informa\u00E7\u00F5es na \u00E1rvore'+
@@ -7109,8 +7134,7 @@ function configFlashMenuPro(arrayLinksArvore) {
                     '</div>';
     
     resetDialogBoxPro('dialogBoxPro');
-    dialogBoxPro = $('#dialogBoxPro')
-        .html('<div class="dialogBoxDiv"> '+textBox+'</div>')
+    dialogBoxPro = htmlPro($('#dialogBoxPro'), '<div class="dialogBoxDiv"> '+textBox+'</div>')
         .dialog({
             title: "Personalizar Menu R\u00E1pido",
         	width: 600,
@@ -7245,13 +7269,12 @@ function addTrancadoProcessoPro() {
 function dialogCopyNewDoc(doc) {
     var textBox =   '<div>Digite o n\u00FAmero do processo que deseja copiar o documento <span style="display: inline-block; padding: 3px 5px; margin: 3px 5px;background: #eaeaea; border-radius: 5px; color: #666;">'+doc.text().trim()+'</span></div>'+
                     '<div class="dialogBoxDiv seiProForm">'+
-                    '   <input onkeypress="if (event.which == 13) { $(this).closest(\'.ui-dialog\').find(\'.confirm.ui-button\').trigger(\'click\') }" id="dialogBoxProcesso" type="text" style="font-size: 10pt; width: 80%;">'+
+                    '   <input data-spro-keypress="confirmarDialogoNoEnterPro" data-spro-args="'+argsPro('$el', '$ev')+'" id="dialogBoxProcesso" type="text" style="font-size: 10pt; width: 80%;">'+
                     '</div>';
     removeOptionsPro('currentCloneDoc');
 
     resetDialogBoxPro('dialogBoxPro');
-    dialogBoxPro = $('#dialogBoxPro')
-        .html('<div class="dialogBoxDiv"> '+textBox+'</span>')
+    dialogBoxPro = htmlPro($('#dialogBoxPro'), '<div class="dialogBoxDiv"> '+textBox+'</span>')
         .dialog({
             width: 450,
             title: 'Copiar documento para outro processo',
@@ -7265,7 +7288,7 @@ function dialogCopyNewDoc(doc) {
                     loadingButtonConfirm(true);
                     getIDProtocoloSEI($('#dialogBoxProcesso').val().trim(),  
                         function(html){
-                            let $html = $(html);
+                            let $html = lerHtmlPro(html);
                             var params = getParamsUrlPro($html.find('#ifrArvore').attr('src'));
                             $('#ifrArvore')[0].contentWindow.getDadosDoc(doc, params.id_procedimento);    
                         }, 
@@ -7354,8 +7377,13 @@ function restrictConfigValue(name) {
 function initNameConst(type = 'get') {
     if (getOptionsPro('nomeVariaveisPro') && type == 'get') {
         window.__ = getOptionsPro('nomeVariaveisPro');
-    } else {
+    } else if (typeof getName === 'function') {
         setNameConst();
+    } else if (typeof window.__ === 'undefined') {
+        // getName e do sei-pro-atividades.js, que nao vai no pacote do Firefox. Os nomes (__) so sao lidos pelo
+        // botao de Nova Demanda, que exige o Atividades configurado; mas o painel da arvore espera __ existir
+        // (initStylePanelArvore) e, sem ele, nunca montava.
+        window.__ = {};
     }
 }
 function setNameConst() {
@@ -7565,83 +7593,6 @@ function execConcluirReabrirProcessoPro(url) {
         targetIfrVisualizacaoPro(url);
     }
 }
-//Initializes the API client library and sets up sign-in state listeners.
-/* function initClientPro() {
-    if ( typeof spreadsheetIdProjetos_Pro !== 'undefined' || typeof spreadsheetIdAtividades_Pro !== 'undefined' || typeof spreadsheetIdFormularios_Pro !== 'undefined'  || typeof spreadsheetIdSyncProcessos_Pro !== 'undefined' ) {
-
-        gapi.client.init({
-          apiKey: API_KEY_PRO,
-          clientId: CLIENT_ID_PRO,
-          discoveryDocs: ['https://sheets.googleapis.com/$discovery/rest?version=v4'],
-          scope: 'https://www.googleapis.com/auth/spreadsheets'
-        }).then(function () {
-          // Listen for sign-in state changes.
-            
-            if (typeof loadEtapasSheet === "function") { loadEtapasSheet() }
-            if (typeof loadAtividadesSheet === "function") { loadAtividadesSheet() }
-            if (typeof loadFormulariosSheet === "function") { loadFormulariosSheet() }
-            gapi.auth2.getAuthInstance().isSignedIn.listen(updateSigninStatusPro);
-
-            // Handle the initial sign-in state.
-            updateSigninStatusPro(gapi.auth2.getAuthInstance().isSignedIn.get());
-            $('#authorizeButtonPro').on('click',function() { handleAuthClickPro() });
-            $('#signoutButtonPro').on('click',function() { handleSignoutClickPro() });
-
-        }, function(error) {
-          alertaBoxPro('Error', 'exclamation-triangle', JSON.stringify(error, null, 2));
-        });
-    }
-}
-function onSignInPro(response) {
-    const responsePayload = parseJwt(response.credential);
-    var googleUser = {response: response, decode: responsePayload};
-        window.googleUser = googleUser;
-        sessionStorageStorePro('googleUser', googleUser);
-}
-// Called when the signed in status changes, to update the UI appropriately. After a sign-in, the API is called.
-function updateSigninStatusPro(isSignedIn) {
-    if (isSignedIn) {
-        $('#authorizeButtonPro').hide();
-        $('#signoutButtonPro').show();
-        if (typeof loadEtapasSheet === "function") { loadEtapasSheet() }
-        if (typeof loadAtividadesSheet === "function") { loadAtividadesSheet() }
-        if (typeof loadFormulariosSheet === "function") { loadFormulariosSheet() }
-    } else {
-        $('#authorizeButtonPro').show();
-        $('#signoutButtonPro').hide();
-    }
-}
-function loadSheetIconPro(status) {
-    if ( status == 'load' ) {
-      $('#signoutButtonPro').removeClass('noperfil').addClass('spinner');
-      $('#signoutButtonPro i').attr('class','fas fa-spinner fa-spin brancoColor');
-    } else if ( status == 'noperfil' ) {
-        $('#signoutButtonPro').removeClass('spinner');
-        $('#signoutButtonPro').addClass('noperfil').show().attr('onmouseover', 'return infraTooltipMostrar(\'Perfil n&atilde;o autorizado. Solicite acesso &agrave; planilha\')').find('i').attr('class','fas fa-user-slash brancoColor');
-    } else {
-        $('#signoutButtonPro').removeClass('noperfil').removeClass('spinner');
-        $('#signoutButtonPro i').attr('class','fas fa-power-off brancoColor');
-    }
-}
-// Sign in the user upon button click.
-function handleAuthClickPro(event) {
-    gapi.auth2.getAuthInstance().signIn();
-}
-
-// Sign out the user upon button click.
-function handleSignoutClickPro(event) {
-    gapi.auth2.getAuthInstance().signOut();
-    logoutSheetPro();
-}
-function logoutSheetPro() {
-    $('#projetosGantt').remove();
-    localStorageRemovePro('loadEtapasSheet');
-    localStorageRemovePro('loadFormulariosSheet');
-    //localStorageRemovePro('configBasePro');
-    removeOptionsPro('configBaseSelectedPro');
-    removeOptionsPro('configBaseSelectedFormPro');
-    removeOptionsPro('projetosGanttActiveTabs');
-} */
 function uniqPro(a) {
     return a.sort().filter(function(item, pos, ary) {
         return !pos || item != ary[pos - 1];
@@ -7774,24 +7725,27 @@ function checkFormRequiredPro(elementForm) {
     });
     return required;
 }
+// A frase de confirmacao: o botao so acende com a frase certa.
+function conferirFrasePro(el, ev, frase) {
+    updateButtonConfirm(el, frase == $(el).val().trim().toUpperCase());
+}
 function confirmaFraseBoxPro(text, phrase, func, cancel) {
     if (alertBoxPro) { 
         alertBoxPro.dialog('destroy');
         alertBoxPro = false;
-        $('.alertaAttencionPro').html('');
+        $('.alertaAttencionPro').empty();
     }
     var phraseDiv = '<div class="dialogBoxDiv">Para confirmar, digite <b style="font-weight: bold;">'+phrase.toUpperCase()+'</b>:</div>'+
                     '<div class="dialogBoxDiv seiProForm">'+
-                    '   <input id="dialogBoxConfirmFrase" autocomplete="off" onkeypress="if (event.which == 13) { $(this).closest(\'.ui-dialog\').find(\'.confirm.ui-button\').trigger(\'click\') }" oninput="if (\''+phrase.toUpperCase()+'\' == $(this).val().trim().toUpperCase()) {updateButtonConfirm(this, true)} else {updateButtonConfirm(this, false)}" type="text" style="font-size: 10pt; width: 80%; text-transform: uppercase;">'+
+                    '   <input id="dialogBoxConfirmFrase" autocomplete="off" data-spro-keypress="confirmarDialogoNoEnterPro" data-spro-input="conferirFrasePro" data-spro-args="'+argsPro('$el', '$ev', phrase.toUpperCase())+'" type="text" style="font-size: 10pt; width: 80%; text-transform: uppercase;">'+
                     '</div>';
-    alertBoxPro = $('#alertaBoxPro')
-        .html('<strong class="alertaAttencionPro dialogBoxDiv"><i class="fas fa-exclamation-triangle" style="margin-right: 5px;"></i> '+text+'</strong>'+phraseDiv)
+    alertBoxPro = htmlPro($('#alertaBoxPro'), '<strong class="alertaAttencionPro dialogBoxDiv"><i class="fas fa-exclamation-triangle" style="margin-right: 5px;"></i> '+text+'</strong>'+phraseDiv)
         .dialog({
             title: NAMESPACE_SPRO,
         	width: 550,
         	close: function() { 
                 alertBoxPro = false;
-                $('.alertaAttencionPro').html('');
+                $('.alertaAttencionPro').empty();
                 if (typeof cancel === 'function') {
                     cancel();
                 }
@@ -7826,17 +7780,16 @@ function confirmaBoxPro(text, func, titBtn = 'OK', cancel = false, titBtnCancel 
     if (alertBoxPro) { 
         alertBoxPro.dialog('destroy');
         alertBoxPro = false;
-        $('.alertaAttencionPro').html('');
+        $('.alertaAttencionPro').empty();
     }
-    alertBoxPro = $('#alertaBoxPro')
-        .html('<strong class="alertaAttencionPro dialogBoxDiv"><i class="fas fa-exclamation-triangle" style="margin-right: 5px;"></i> '+text+'</strong>')
+    alertBoxPro = htmlPro($('#alertaBoxPro'), '<strong class="alertaAttencionPro dialogBoxDiv"><i class="fas fa-exclamation-triangle" style="margin-right: 5px;"></i> '+text+'</strong>')
         .dialog({
             title: NAMESPACE_SPRO,
         	width: 500,
         	close: function() { 
                 alertBoxPro = false;
                 if (typeof cancel === 'function') { cancel() }
-                $('.alertaAttencionPro').html('');
+                $('.alertaAttencionPro').empty();
             },
         	buttons: [{
                 text: titBtnCancel,
@@ -7856,14 +7809,13 @@ function confirmaBoxPro(text, func, titBtn = 'OK', cancel = false, titBtnCancel 
 }
 function alertaBoxPro(status, icon, text, func_ok = false) {
     resetDialogBoxPro('alertBoxPro');
-    alertBoxPro = $('#alertaBoxPro')
-        .html('<strong class="alerta'+status+'Pro dialogBoxDiv"><i class="fas fa-'+icon+'" style="margin-right: 5px;"></i> '+text+'</strong>')
+    alertBoxPro = htmlPro($('#alertaBoxPro'), '<strong class="alerta'+status+'Pro dialogBoxDiv"><i class="fas fa-'+icon+'" style="margin-right: 5px;"></i> '+text+'</strong>')
         .dialog({
             title: NAMESPACE_SPRO,
         	width: 400,
         	close: function() { 
                 alertBoxPro = false;
-                $('.alerta'+status+'Pro').html('');
+                $('.alerta'+status+'Pro').empty();
              },
         	buttons: [{
                 text: "OK",
@@ -8464,7 +8416,7 @@ function getListTypesSEI() {
     var hrefConsulta = $(mainMenu).find('a[href*="protocolo_pesquisa"]').attr('href');
     if (typeof hrefConsulta !== 'undefined' && hrefConsulta != '') {
         $.ajax({ url: hrefConsulta }).done(function (html) {
-            var $htmlConsulta = $(html);
+            var $htmlConsulta = lerHtmlPro(html);
             var form = $htmlConsulta.find('#frmPesquisaProtocolo');
             var param = {};
                 param['selectTipoProc'] = $htmlConsulta.find('#selTipoProcedimentoPesquisa option').map(function(){ if($(this).text().trim() != '') { return {name: $(this).text().trim(), value: $(this).val()} } }).get();
@@ -8526,7 +8478,7 @@ function getDadosPesquisaPro(iframe, mode) {
     if (href != '') {
         var tiposDocumentos = [];
         $.ajax({ url: href }).done(function (html) {
-            let $html = $(html);
+            let $html = lerHtmlPro(html);
                 $html.find("#selSeriePesquisa").find('option').each(function(){
                     var id = $(this).attr('value');
                     var name = $(this).text().trim();
@@ -8549,7 +8501,7 @@ const getTypeSEI = async (type = 'documentos') => {
         }
         
         const html = await $.ajax({ url: href });
-        const $html = $(html);
+        const $html = lerHtmlPro(html);
         let listArray = [];
         const elemSelect = type === 'documentos' ? $html.find("#selSeriePesquisa") : $html.find("#selTipoProcedimentoPesquisa");
         
@@ -8635,7 +8587,7 @@ function getLinksArvorePro(_ifrArvore) {
 function getDadosAndamentoPro(href) {
     //var andamento = [];
         $.ajax({ url: href }).done(function (html) {
-            let $html = $(html);
+            let $html = lerHtmlPro(html);
                 /*
                 $html.find("#tblHistorico").find('tr').each(function(){
                     var datahora = $(this).find('td').eq(0).text().trim();
@@ -8766,7 +8718,7 @@ function getLinksProcessoPro(_ifrVisualizacao, _ifrArvore) {
 function ajaxDadosDocumentosPro(href, mode, callback = false) {
     var documentos = [];
     $.ajax({ url: href }).done(function (html) {
-        let $html = $(html);
+        let $html = lerHtmlPro(html);
         $html.find('#tblDocumentos tbody tr.infraTrClara').each(function () { 
             var a = $(this).find('td').eq(1).find('a');
             if ( a.attr('href') ) {
@@ -8790,7 +8742,7 @@ function ajaxDadosDocumentosPro(href, mode, callback = false) {
 function ajaxDadosProcessoPro(href, mode, arrayAcompEsp) {
     var processo = {};
     $.ajax({ url: href }).done(function (html) {
-        let $html = $(html);
+        let $html = lerHtmlPro(html);
         processo.action = $html.find("#frmProcedimentoCadastro").attr('action');
         processo.acompanhamentoEsp = arrayAcompEsp;
         processo.selAssuntos_select = $html.find("#selAssuntos option").map(function () { return $(this).text(); }).get();
@@ -8925,7 +8877,7 @@ function getHipoteseLegal(urlHipoteseLegal = dadosProcessoPro.propProcesso.urlHi
             staNivelAcesso: parseInt(nivelAcesso)
         },
         success: function(result){
-            var html_result = $(result.replace('<?xml version="1.0" encoding="iso-8859-1"?>','')).html();
+            var html_result = lerHtmlPro(result.replace('<?xml version="1.0" encoding="iso-8859-1"?>','')).html();
             if (html_result != '' && typeof callback === 'function') {
                 callback(html_result);
             }
@@ -8959,7 +8911,7 @@ function registrarHipotesesParaOpcoesPro(urlHipoteseLegal) {
             data: { primeiroItemValor: null, primeiroItemDescricao: '', valorItemSelecionado: '', staNivelAcesso: nivel }
         }).done(function (result) {
             try {
-                var opcoes = $('<select>').html($(result.replace('<?xml version="1.0" encoding="iso-8859-1"?>', '')).html());
+                var opcoes = $('<div>').append(lerHtmlPro(result.replace('<?xml version="1.0" encoding="iso-8859-1"?>', '')));
                 opcoes.find('option').each(function () {
                     var id = String($(this).val() || '').trim();
                     var nome = $(this).text().trim();
@@ -8978,7 +8930,10 @@ function checkDadosIframeDocumentosPro(mode) {
                 i = 1;
                 $('#frmCheckerProcessoPro').attr('src', href).unbind().on('load', function(){
                     var ifrArvoreOpen = $('#frmCheckerProcessoPro').contents();
-                        $(this).contents().find('head').append("<script data-config='config-seipro-checker'>function atualizarVisualizacao(){ return; }</script>");
+                        var docChecker = this.contentDocument, scChecker = docChecker.createElement('script');
+                        scChecker.setAttribute('data-config', 'config-seipro-checker');
+                        scChecker.textContent = 'function atualizarVisualizacao(){ return; }';
+                        (docChecker.head || docChecker.documentElement).appendChild(scChecker);
                         arrayDadosIframeDocumentosPro(ifrArvoreOpen, mode);
                 });
             }
@@ -8997,10 +8952,6 @@ function arrayDadosIframeDocumentosPro(ifrArvore, mode) {
         updateSelectConcluirEtapa();
     } else if (mode == 'projeto') { 
         updateSelectConcluirProjetoEtapa();
-    } else if (mode == 'favorites') {
-        parent.updateSelectFavorites();
-        parent.initAppendIconFavorites();
-        console.log('updateSelectFavorites');
     } else if (mode == 'dados') {
         //loopIDProcedimentos();
     }
@@ -9072,7 +9023,7 @@ function getHistoryProcessosPro() {
                             '           <div style="color: #666; padding-top: 5px;">'+v.tipo_processo+'</div>'+
                             '           <div style="font-weight: bold; padding: 5px 0;">'+v.descricao+'</div>'+
                             '       <td data-time-sorter="'+v.datetime+'">'+
-                            '           <div onmouseover="return infraTooltipMostrar(\'Acessado em '+moment(v.datetime,'YYYY-MM-DD HH:mm:ss').format('DD/MM/YYYY [\u00E0s] HH:mm')+'\');" onmouseout="return infraTooltipOcultar();">'+
+                            '           <div data-spro-tip="Acessado em '+moment(v.datetime,'YYYY-MM-DD HH:mm:ss').format('DD/MM/YYYY [\u00E0s] HH:mm')+'">'+
                             '               '+getDatesPreview({date: v.datetime})+
                             '           </div>'+
                             '       <td>'+
@@ -9083,8 +9034,7 @@ function getHistoryProcessosPro() {
                             '</div>';
 
     resetDialogBoxPro('dialogBoxPro');
-    dialogBoxPro = $('#dialogBoxPro')
-        .html('<div class="dialogBoxDiv">'+htmlBox+'</div>')
+    dialogBoxPro = htmlPro($('#dialogBoxPro'), '<div class="dialogBoxDiv">'+htmlBox+'</div>')
         .dialog({
             title: 'Hist\u00F3rico de Processos Visitados',
             width: 980,
@@ -9150,25 +9100,25 @@ function getHistoryProcessosPro() {
             });
             setTimeout(function(){ 
                 var htmlFilterHistory =    '<div class="btn-group filterTableHistory" role="group" style="right: 45px;top: 18px;z-index: 999;position: absolute;">'+
-                                            '   <button type="button" onclick="downloadTablePro(this)" data-icon="fas fa-download" style="padding: 0.1rem .5rem; font-size: 9pt;" data-value="Baixar" class="btn btn-sm btn-light">'+
+                                            '   <button type="button" data-spro-click="downloadTablePro" data-icon="fas fa-download" style="padding: 0.1rem .5rem; font-size: 9pt;" data-value="Baixar" class="btn btn-sm btn-light">'+
                                             '       <i class="fas fa-download" style="padding-right: 3px; cursor: pointer; font-size: 10pt; color: #888;"></i>'+
                                             '       <span class="text">Baixar</span>'+
                                             '   </button>'+
-                                            '   <button type="button" onclick="copyTablePro(this)" data-icon="fas fa-copy" style="padding: 0.1rem .5rem; font-size: 9pt;" data-value="Copiar" class="btn btn-sm btn-light">'+
+                                            '   <button type="button" data-spro-click="copyTablePro" data-icon="fas fa-copy" style="padding: 0.1rem .5rem; font-size: 9pt;" data-value="Copiar" class="btn btn-sm btn-light">'+
                                             '       <i class="fas fa-copy" style="padding-right: 3px; cursor: pointer; font-size: 10pt; color: #888;"></i>'+
                                             '       <span class="text">Copiar</span>'+
                                             '   </button>'+
-                                            '   <button type="button" onclick="cleanHistoryPro(this)" style="padding: 0.1rem .5rem; font-size: 9pt;" data-value="Apagar" class="btn btn-sm btn-light">'+
+                                            '   <button type="button" data-spro-click="cleanHistoryPro" style="padding: 0.1rem .5rem; font-size: 9pt;" data-value="Apagar" class="btn btn-sm btn-light">'+
                                             '       <i class="fas fa-trash-alt" style="padding-right: 3px; cursor: pointer; font-size: 10pt;"></i>'+
                                             '       Apagar'+
                                             '   </button>'+
-                                            '   <button type="button" onclick="filterTablePro(this)" style="padding: 0.1rem .5rem; font-size: 9pt;" data-value="Pesquisar" class="btn btn-sm btn-light '+(historyTable.find('tr.tablesorter-filter-row').hasClass('hideme') ? '' : 'active')+'">'+
+                                            '   <button type="button" data-spro-click="filterTablePro" style="padding: 0.1rem .5rem; font-size: 9pt;" data-value="Pesquisar" class="btn btn-sm btn-light '+(historyTable.find('tr.tablesorter-filter-row').hasClass('hideme') ? '' : 'active')+'">'+
                                             '       <i class="fas fa-search" style="padding-right: 3px; cursor: pointer; font-size: 10pt;"></i>'+
                                             '       Pesquisar'+
                                             '   </button>'+
                                             '</div>';
                     historyTable.find('thead .filterTableHistory').remove();
-                    historyTable.find('thead').prepend(htmlFilterHistory);
+                    htmlPro(historyTable.find('thead'), htmlFilterHistory, 'prepend');
                     observerFilterHistory.observe(filterHistory, {
                         attributes: true
                     });
@@ -9352,7 +9302,7 @@ function batchActionsPro(this_) {
                                             '   </div>'+
                                             '   <div class="configBoxPro_pwdSenha" style="margin-top:20px">'+
                                             '       <label style="margin-bottom: 10px;display: block;">Senha</label>'+
-                                            '       <input id="configBoxPro_pwdSenha" onkeypress="if (event.which == 13) { $(this).closest(\'.ui-dialog\').find(\'.confirm.ui-button\').trigger(\'click\') }" autocomplete="off" type="password" style="font-size: 10pt; width: 96%;">'+
+                                            '       <input id="configBoxPro_pwdSenha" data-spro-keypress="confirmarDialogoNoEnterPro" data-spro-args="'+argsPro('$el', '$ev')+'" autocomplete="off" type="password" style="font-size: 10pt; width: 96%;">'+
                                             '   </div>'+
                                             '</div>';
                                 resetDialogBoxPro('configBoxPro');
@@ -10210,11 +10160,11 @@ function getDocsArvore_fillSelect(select, optionBlank = false, disableId = false
             }
         });
     if (contadorDocsValidos === 0) {
-        select.after(`<small class="noFieldsError">N\u00E3o h\u00E1 documentos v\u00E1lidos<small>`);
+        htmlPro(select, `<small class="noFieldsError">N\u00E3o h\u00E1 documentos v\u00E1lidos<small>`, 'after');
     } else {
         select.removeAttr('disabled');
         select.children().remove();
-        select.append(resultado);
+        htmlPro(select, resultado, 'append');
     }
     select.trigger('chosen:updated');
     $('#'+select.attr('id')+'_chosen').removeClass('chosenLoading');
@@ -10680,6 +10630,9 @@ function abrirAcaoCapaPro(acao) {
     return false;
 }
 function setCapaProcesso(loop = true) {
+    // A capa nova (processo/src/capa, init_processo_capa.js) cede por este atributo no <html> da janela de topo, posto em
+    // document_start: ela desenha a faixa de cards e os dados do processo, e a antiga nao desenha mais.
+    if (document.documentElement.hasAttribute('data-seipro-processo-capa')) { return; }
     var ifrArvore = $('#ifrArvore').contents();
     var ifrVisualizacao = isNewSEI && getSeiVersionPro() && compareVersionNumbers(getSeiVersionPro(),'4.1.0') >= 0 
                         ? $($ifrVisualizacao).contents().find($ifrArvoreHtml).contents()
@@ -10951,7 +10904,7 @@ function getHtmlMarcador(id_procedimento, processoAberto) {
             datePrazo = (checkDateDue === null && checkDate !== null) ? moment(checkDate[0]+time, 'DD/MM/YYYY HH:mm').format('YYYY-MM-DD HH:mm:ss') : false;
             iconPrazo = (datePrazo) ? parent.getDatesPreview({date: datePrazo}) : false;
             iconPrazo = (datePrazoDue) ? parent.getDatesPreview({date: datePrazoDue}) : iconPrazo;
-            linkPrazo = (iconPrazo) ? '<a class="newLink" style="cursor:pointer;max-width: calc(100% - 70px);" onclick="parent.copyTextThis(this)" onmouseover="return infraTooltipMostrar(\'Clique para copiar\');" onmouseout="return infraTooltipOcultar();">'+iconPrazo+'</a>' : '';
+            linkPrazo = (iconPrazo) ? '<a class="newLink" style="cursor:pointer;max-width: calc(100% - 70px);" data-spro-click="parent.copyTextThis" data-spro-tip="Clique para copiar">'+iconPrazo+'</a>' : '';
             iconMarcador = (typeof dataMarcador.icon !== 'undefined') ? (checkConfigValue('coresmarcadores') ? '<span data-color="true" class="tagUserColorPro">' : '')+'<img src="'+dataMarcador.icon+'" class="imagemStatus" title="'+dataMarcador.tag+'">'+(checkConfigValue('coresmarcadores') ? '</span>' : '')+' '+tagNameClean+(dataMarcador.name ? ': '+dataMarcador.name.replace(/\\r\\n/g, "<br>") : '') : 'Nenhum marcador';
     }
     return {icon: iconMarcador, prazo: linkPrazo, data: dataMarcador};
@@ -11014,7 +10967,7 @@ function getDocCertidao(this_) {
     if (href !== null) {
         alertaBoxPro('Sucess', 'sync fa-spin', 'Aguarde... Gerando Certid\u00E3o de Documento Oficial com Sigilo');
         $.ajax({ url: href }).done(function (htmlInitDoc) {
-            var $htmlInitDoc = $(htmlInitDoc);
+            var $htmlInitDoc = lerHtmlPro(htmlInitDoc);
             var form = $htmlInitDoc.find('#frmDocumentoEscolherTipo');
             var hrefForm = form.attr('action');
             var param = {};
@@ -11030,7 +10983,7 @@ function getDocCertidao(this_) {
                     data: param,
                     url: hrefForm
                 }).done(function (htmlFullList) {
-                    var $htmlFullList = $(htmlFullList);
+                    var $htmlFullList = lerHtmlPro(htmlFullList);
                     $htmlFullList.find('#tblSeries tbody tr').each(function (v) {
                         var text = $(this).data('desc').trim();
                         var value = $(this).find('input').val();
@@ -11042,7 +10995,7 @@ function getDocCertidao(this_) {
                             if (reg.test(parent.removeAcentos(nameDoc.trim().toLowerCase()))) {
                                 if (typeof urlDoc !== 'undefined' && text != 'externo') {
                                     itemSelected = getFormDocPro($htmlFullList, urlDoc, value, function (htmlDoc) {
-                                        var $htmlDoc = $(htmlDoc);
+                                        var $htmlDoc = lerHtmlPro(htmlDoc);
                                         var form = $htmlDoc.find('#frmDocumentoCadastro');
                                         var hrefForm = form.attr('action');
                                         var param = {};
@@ -11100,7 +11053,7 @@ function getDocCertidao(this_) {
                                                 var text_icon = '';
                                                 if (status) {
                                                     alertaBoxPro('Sucess', 'check-circle', 'Certid\u00E3o gerada com sucesso');
-                                                    var $htmlResult = $(htmlResult);
+                                                    var $htmlResult = lerHtmlPro(htmlResult);
                                                     var urlEditor = [];
                                                     var idUser = false;
                                                     $.each($htmlResult.text().split('\n'), function(i, v){
@@ -11298,7 +11251,7 @@ function changeInputDateTime(this_) {
             var timeValue = partValue[1];
             var dateInput = $(this).clone()
                                 .prop('id', id+'_clone_date')
-                                .removeAttr('onchange')
+                                .removeAttr('onchange data-spro-change')
                                 .removeAttr('data-key')
                                 .removeAttr('data-type')
                                 .removeAttr('data-name')
@@ -11309,12 +11262,12 @@ function changeInputDateTime(this_) {
                                 .attr('value',dateValue)
                                 .prop('type', 'date')
                                 .attr('style','width: 50% !important;float: left;')
-                                .attr('onchange', 'updateInputDateTime(this)')
+                                .attr('data-spro-change', 'updateInputDateTime')
                                 .val(dateValue)
                                 .addClass('cloneDateTime');
             var timeInput = $(this).clone()
                                 .prop('id', id+'_clone_time')
-                                .removeAttr('onchange')
+                                .removeAttr('onchange data-spro-change')
                                 .removeAttr('data-key')
                                 .removeAttr('data-type')
                                 .removeAttr('data-name')
@@ -11325,7 +11278,7 @@ function changeInputDateTime(this_) {
                                 .attr('value',timeValue)
                                 .prop('type', 'time')
                                 .attr('style','width: 30% !important;float: right;')
-                                .attr('onchange', 'updateInputDateTime(this)')
+                                .attr('data-spro-change', 'updateInputDateTime')
                                 .val(timeValue)
                                 .addClass('cloneDateTime');
             $(this).after(timeInput).after(dateInput).hide();
@@ -11518,7 +11471,10 @@ function updateTitlePage(mode, dadosProcesso = false) {
     if ( typeof processo.txtDescricao !== 'undefined'  ) {
         var protocolo = (typeof processo !== 'undefined' && typeof processo.txtProtocoloExibir === 'undefined') ? processo.hdnProtocoloFormatado : processo.txtProtocoloExibir;
         if (mode == 'processo') {
-            $('head title').text(processo.txtDescricao+' | SEI - Processo '+protocolo);
+            // O titulo da aba agora e do modulo processo/ (a partir da loja do processo, sem o iframe oculto).
+            if (!document.documentElement.hasAttribute('data-seipro-processo-titulo')) {
+                $('head title').text(processo.txtDescricao+' | SEI - Processo '+protocolo);
+            }
             if (parent.verifyConfigValue('urlamigavel')) {
                 updateUrlPage(true, dadosProcesso);
             }
@@ -11681,9 +11637,7 @@ function loadCSSResize(iframe) {
 	var cssScript = 'img::selection{color:transparent}img.ckimgrsz{outline:1px dashed #000}#ckimgrsz{position:absolute;margin:-8px -8px;width:0;height:0;cursor:default;z-index:10001}#ckimgrsz span{display:none;position:absolute;top:0;left:0;width:0;height:0;background-size:100% 100%;opacity:.65;outline:1px dashed #000}#ckimgrsz i{position:absolute;display:block;width:5px;height:5px;background:#fff;border:1px solid #000}#ckimgrsz i.active,#ckimgrsz i:hover{background:#000}#ckimgrsz i.br,#ckimgrsz i.tl{cursor:nwse-resize}#ckimgrsz i.bm,#ckimgrsz i.tm{cursor:ns-resize}#ckimgrsz i.bl,#ckimgrsz i.tr{cursor:nesw-resize}#ckimgrsz i.lm,#ckimgrsz i.rm{cursor:ew-resize}body.dragging-br,body.dragging-br *,body.dragging-tl,body.dragging-tl *{cursor:nwse-resize!important}body.dragging-bm,body.dragging-bm *,body.dragging-tm,body.dragging-tm *{cursor:ns-resize!important}body.dragging-bl,body.dragging-bl *,body.dragging-tr,body.dragging-tr *{cursor:nesw-resize!important}body.dragging-lm,body.dragging-lm *,body.dragging-rm,body.dragging-rm *{cursor:ew-resize!important}';
 	
 	if ( iframe.find('head').find('style[data-style="seipro-resizeimg"]').length == 0 ) {
-		iframe.find('head').append("<style type='text/css' data-style='seipro-resizeimg'> "
-								   +cssScript
-								   +"</style>");
+		estiloPro(iframe, 'seipro-resizeimg', ' '+cssScript);
 	
 	}
 }
@@ -11778,7 +11732,7 @@ function Resizer(editor, cfg) {
 	this.init();
 }
 
-Resizer.prototype = {
+if (!sproCedeAoModulo()) { Resizer.prototype = {
 init: function() {
   var container = this.container = this.document.createElement('div');
   container.id = 'ckimgrsz';
@@ -11956,7 +11910,7 @@ initDrag: function(e) {
 	resizeComplete: function() {
 	  resizeElement(this.el, this.result.width, this.result.height);
 	}
-};
+}; }
 
 function DragEvent(window, document) {
 	this.window = window;
@@ -11968,7 +11922,7 @@ function DragEvent(window, document) {
 	};
 }
 
-DragEvent.prototype = {
+if (!sproCedeAoModulo()) { DragEvent.prototype = {
 	start: function(e) {
 	  e.preventDefault();
 	  e.stopPropagation();
@@ -12015,7 +11969,7 @@ DragEvent.prototype = {
 	  this.document.removeEventListener('mouseup', events.mouseup, false);
 	  this.onRelease && this.onRelease();
 	}
-};
+}; }
 
 //helper functions
 function toArray(obj) {
@@ -12101,7 +12055,7 @@ function setMomentPtBr() {
 }
 
 // SINCRONIZA COM GOOGLE DOCS
-var CSSJSON=new function(){var e=this;e.init=function(){String.prototype.trim=function(){return this.replace(/^\s+|\s+$/g,"")},String.prototype.repeat=function(e){return new Array(1+e).join(this)}},e.init();var t=/\/\*[\s\S]*?\*\//g,r=/([^\:]+):([^\;]*);/,n=/(\/\*[\s\S]*?\*\/)|([^\s\;\{\}][^\;\{\}]*(?=\{))|(\})|([^\;\{\}]+\;(?!\s*\*\/))/gim,o=function(e){return void 0===e||0==e.length||null==e};e.toJSON=function(i,a){var s={children:{},attributes:{}},u=null,l=0;if(void 0===a)a={ordered:!1,comments:!1,stripComments:!1,split:!1};for(a.stripComments&&(a.comments=!1,i=i.replace(t,""));null!=(u=n.exec(i));)if(!o(u[1])&&a.comments){var f=u[1].trim();s[l++]=f}else if(o(u[2])){if(!o(u[3]))return s;if(!o(u[4])){var c=u[4].trim(),d=r.exec(c);if(d){p=d[1].trim();var m=d[2].trim();if(a.ordered)(S={}).name=p,S.value=m,S.type="attr",s[l++]=S;else if(p in s.attributes){var v=s.attributes[p];v instanceof Array||(s.attributes[p]=[v]),s.attributes[p].push(m)}else s.attributes[p]=m}else s[l++]=c}}else{var p=u[2].trim(),h=e.toJSON(i,a);if(a.ordered){var S;(S={}).name=p,S.value=h,S.type="rule",s[l++]=S}else{if(a.split)var y=p.split(",");else y=[p];for(var b=0;b<y.length;b++){var g=y[b].trim();if(g in s.children)for(var C in h.attributes)s.children[g].attributes[C]=h.attributes[C];else s.children[g]=h}}}return s},e.toCSS=function(e,t,r){var n="";if(void 0===t&&(t=0),void 0===r&&(r=!1),e.attributes)for(i in e.attributes){var o=e.attributes[i];if(o instanceof Array)for(var a=0;a<o.length;a++)n+=u(i,o[a],t);else n+=u(i,o,t)}if(e.children){var s=!0;for(i in e.children)r&&!s?n+="\n":s=!1,n+=l(i,e.children[i],t)}return n},e.toHEAD=function(t,r,i){var n=document.getElementsByTagName("head")[0],u=document.getElementById(r),l=null!==u&&u instanceof HTMLStyleElement;if(!o(t)&&n instanceof HTMLHeadElement){if(l){if(!0!==i&&!o(i))return;u.removeAttribute("id")}(function(e){return!o(e)&&e.attributes&&e.children})(t)&&(t=e.toCSS(t));var f=document.createElement("style");if(f.type="text/css",o(r)?f.id="cssjson_"+s():f.id=r,f.styleSheet?f.styleSheet.cssText=t:f.appendChild(document.createTextNode(t)),n.appendChild(f),a(f))l&&u.parentNode.removeChild(u);else{if(f.parentNode.removeChild(f),!l)return;u.setAttribute("id",r),f=u}return f}},"undefined"!=typeof window&&(window.createCSS=e.toHEAD);var a=function(e){return e instanceof HTMLStyleElement&&e.sheet.cssRules.length>0},s=function(){return Date.now()||+new Date},u=function(e,t,r){return"\t".repeat(r)+e+": "+t+";\n"},l=function(t,r,i){var n="\t".repeat(i)+t+" {\n";return n+=e.toCSS(r,i+1),n+="\t".repeat(i)+"}\n"}};"object"==typeof module&&(module.exports=CSSJSON);
+var CSSJSON=new function(){var e=this;e.init=function(){String.prototype.trim=function(){return this.replace(/^\s+|\s+$/g,"")},String.prototype.repeat=function(e){return new Array(1+e).join(this)}},sproCedeAoModulo()||e.init();var t=/\/\*[\s\S]*?\*\//g,r=/([^\:]+):([^\;]*);/,n=/(\/\*[\s\S]*?\*\/)|([^\s\;\{\}][^\;\{\}]*(?=\{))|(\})|([^\;\{\}]+\;(?!\s*\*\/))/gim,o=function(e){return void 0===e||0==e.length||null==e};e.toJSON=function(i,a){var s={children:{},attributes:{}},u=null,l=0;if(void 0===a)a={ordered:!1,comments:!1,stripComments:!1,split:!1};for(a.stripComments&&(a.comments=!1,i=i.replace(t,""));null!=(u=n.exec(i));)if(!o(u[1])&&a.comments){var f=u[1].trim();s[l++]=f}else if(o(u[2])){if(!o(u[3]))return s;if(!o(u[4])){var c=u[4].trim(),d=r.exec(c);if(d){p=d[1].trim();var m=d[2].trim();if(a.ordered)(S={}).name=p,S.value=m,S.type="attr",s[l++]=S;else if(p in s.attributes){var v=s.attributes[p];v instanceof Array||(s.attributes[p]=[v]),s.attributes[p].push(m)}else s.attributes[p]=m}else s[l++]=c}}else{var p=u[2].trim(),h=e.toJSON(i,a);if(a.ordered){var S;(S={}).name=p,S.value=h,S.type="rule",s[l++]=S}else{if(a.split)var y=p.split(",");else y=[p];for(var b=0;b<y.length;b++){var g=y[b].trim();if(g in s.children)for(var C in h.attributes)s.children[g].attributes[C]=h.attributes[C];else s.children[g]=h}}}return s},e.toCSS=function(e,t,r){var n="";if(void 0===t&&(t=0),void 0===r&&(r=!1),e.attributes)for(i in e.attributes){var o=e.attributes[i];if(o instanceof Array)for(var a=0;a<o.length;a++)n+=u(i,o[a],t);else n+=u(i,o,t)}if(e.children){var s=!0;for(i in e.children)r&&!s?n+="\n":s=!1,n+=l(i,e.children[i],t)}return n},e.toHEAD=function(t,r,i){var n=document.getElementsByTagName("head")[0],u=document.getElementById(r),l=null!==u&&u instanceof HTMLStyleElement;if(!o(t)&&n instanceof HTMLHeadElement){if(l){if(!0!==i&&!o(i))return;u.removeAttribute("id")}(function(e){return!o(e)&&e.attributes&&e.children})(t)&&(t=e.toCSS(t));var f=document.createElement("style");if(f.type="text/css",o(r)?f.id="cssjson_"+s():f.id=r,f.styleSheet?f.styleSheet.cssText=t:f.appendChild(document.createTextNode(t)),n.appendChild(f),a(f))l&&u.parentNode.removeChild(u);else{if(f.parentNode.removeChild(f),!l)return;u.setAttribute("id",r),f=u}return f}},"undefined"!=typeof window&&(window.createCSS=e.toHEAD);var a=function(e){return e instanceof HTMLStyleElement&&e.sheet.cssRules.length>0},s=function(){return Date.now()||+new Date},u=function(e,t,r){return"\t".repeat(r)+e+": "+t+";\n"},l=function(t,r,i){var n="\t".repeat(i)+t+" {\n";return n+=e.toCSS(r,i+1),n+="\t".repeat(i)+"}\n"}};if (!sproCedeAoModulo()) { "object"==typeof module&&(module.exports=CSSJSON); }
 
 function loadGoogleDocs(url, iframeDoc, mode) {
     $.ajax({
@@ -12115,7 +12069,7 @@ function loadGoogleDocs(url, iframeDoc, mode) {
                     oEditor.focus();
                     oEditor.fire('saveSnapshot');
                     if ( $((mode == 'sheets' ? '#replaceTextSheets' : '#replaceTextDocs')).val() == true ) {
-                        iframeDoc.find('body').html(data);
+                        reescreverDocumentoPro(iframeDoc.find('body'), data);
                         oEditor.fire('saveSnapshot');
                         enableButtonSavePro();
                         DocsToSEI(iframeDoc, mode);
@@ -12123,7 +12077,7 @@ function loadGoogleDocs(url, iframeDoc, mode) {
                         var select = oEditor.getSelection().getStartElement();
                         var pElement = $(select.$).closest('p');
                         if ( pElement.length > 0 ) {
-                            iframeDoc.find(pElement).before(data);
+                            reescreverDocumentoPro(iframeDoc.find(pElement), data, 'before');
                             oEditor.fire('saveSnapshot');
                             enableButtonSavePro();
                             DocsToSEI(iframeDoc, mode);
@@ -12263,10 +12217,9 @@ function DocsToSEI(iframeDoc, mode) {
                 titleTab = (titleTab.length > 0) ? titleTab.text() : false;
                 _this.show();
             if (titleTab) {
-                _this.prepend(   '<p class="Texto_Alinhado_Esquerda"><br></p>'+
+                htmlPro(_this, '<p class="Texto_Alinhado_Esquerda"><br></p>'+
                                 '<p class="Texto_Alinhado_Esquerda"><strong>'+titleTab+'</strong></p>'+
-                                '<p class="Texto_Alinhado_Esquerda"><br></p>'
-                            );
+                                '<p class="Texto_Alinhado_Esquerda"><br></p>', 'prepend');
             }
         });
         iframeDoc.find('body #sheets-viewport').css('display', 'contents');
@@ -12393,7 +12346,7 @@ function ImgToBase64(iframeDoc, TimeOut = 1000) {
     if (TimeOut <= 0) { 
         iframeDoc.find('img').not('.img-base64').each(function(){
             if (!isBase64($(this).attr('src'))) { 
-                $(this).after('<span style="color:#FF0000;"><span style="background-color:#FFFF00;">[!Erro ao converter a imagem!]</span></span>');
+                htmlPro($(this), '<span style="color:#FF0000;"><span style="background-color:#FFFF00;">[!Erro ao converter a imagem!]</span></span>', 'after');
                 $(this).remove();
             }
         });
@@ -12439,7 +12392,7 @@ function openSEINrPro(this_, nrSEI){
         _this.find('i').attr('class', 'fas fa-spinner fa-spin');
     getIDProtocoloSEI(nrSEI,  
         function(html){
-            let $html = $(html);
+            let $html = lerHtmlPro(html);
             var param = getParamsUrlPro($html.find('#ifrArvore').attr('src'));
                 param.title = title;
             console.log(param);
@@ -12638,15 +12591,15 @@ function openEditorViewDoc(paramData, paramTarget, dataResult) {
     }
 }
 function printDocumento() {
-    var htmlPrint = ($('.signed').length) ? $('#view_doc').html()+$('.signed')[0].outerHTML : $('#view_doc').html();
-
-        $('#printBoxPro').addClass('hidePrint').html(htmlPrint);
+    // Copia dos nos (P4), nao reparse: o documento e a tarja de assinatura vao inteiros para a impressao.
+    var printBox = $('#printBoxPro').addClass('hidePrint').empty().append($('#view_doc').contents().clone());
+        if ($('.signed').length) printBox.append($('.signed').first().clone());
         $('.infraAreaGlobal').addClass('hidePrint');
         $('.ui-dialog').addClass('hidePrint');
         window.print();
 
         setTimeout(function(){ 
-            $('#printBoxPro').removeClass('hidePrint').html('');
+            $('#printBoxPro').removeClass('hidePrint').empty();
             $('.infraAreaGlobal').removeClass('hidePrint');
             $('.ui-dialog').removeClass('hidePrint');
         }, 500);
@@ -12682,22 +12635,22 @@ function closeEditorViewBeforeSign(this_) {
     var _parent = _this.closest('.ui-dialog');
     var style_field = 'font-weight: bold;padding: 5px 8px;margin: 5px 0px;display: inline-block;background: #f5f5f5;border-radius: 5px;';
     _parent.find('input[type="time"]').each(function(){
-        $(this).after('<span style="'+style_field+'">'+$(this).val()+'</span>').remove();
+        htmlPro($(this), '<span style="'+style_field+'">'+$(this).val()+'</span>', 'after').remove();
     });
     _parent.find('select').each(function(){
-        $(this).after('<span style="'+style_field+'">'+$(this).find('option:selected').val()+'</span>').remove();
+        htmlPro($(this), '<span style="'+style_field+'">'+$(this).find('option:selected').val()+'</span>', 'after').remove();
     });
     _parent.find('input[type="text"]').each(function(){
-        $(this).after('<span style="'+style_field+'">'+$(this).val()+'</span>').remove();
+        htmlPro($(this), '<span style="'+style_field+'">'+$(this).val()+'</span>', 'after').remove();
     });
     _parent.find('input[type="number"]').each(function(){
-        $(this).after('<span style="'+style_field+'">'+parseInt($(this).val())+'</span>').remove();
+        htmlPro($(this), '<span style="'+style_field+'">'+parseInt($(this).val())+'</span>', 'after').remove();
     });
     _parent.find('input[type="date"]').each(function(){
-        $(this).after('<span style="'+style_field+'">'+moment($(this).val(),'YYYY-MM-DD').format('DD/MM/YYYY')+'</span>').remove();
+        htmlPro($(this), '<span style="'+style_field+'">'+moment($(this).val(),'YYYY-MM-DD').format('DD/MM/YYYY')+'</span>', 'after').remove();
     });
     _parent.find('input[type="datetime-local"]').each(function(){
-        $(this).after('<span style="'+style_field+'">'+moment($(this).val(),'YYYY-MM-DDTHH:mm').format('DD/MM/YYYY HH:mm')+'</span>').remove();
+        htmlPro($(this), '<span style="'+style_field+'">'+moment($(this).val(),'YYYY-MM-DDTHH:mm').format('DD/MM/YYYY HH:mm')+'</span>', 'after').remove();
     });
     _parent.find('input[type="checkbox"]').each(function(){
         if ($(this).attr('checked') == 'checked') {
@@ -12707,7 +12660,7 @@ function closeEditorViewBeforeSign(this_) {
         } else {
             var icone = '[_]';
         }
-        $(this).after('<span style="'+style_field+'">'+icone+'</span>').remove();
+        htmlPro($(this), '<span style="'+style_field+'">'+icone+'</span>', 'after').remove();
     });
 }
 function loadFunctionEditorView(this_) {
@@ -12850,8 +12803,8 @@ function openDialogAnexo(this_) {
         }
     }];
     resetDialogBoxPro('iframeBoxPro');
-    iframeBoxPro = $('#iframeBoxPro')
-        .html('<div class="iframeBoxDiv" style="width: 100%; height: 100%; margin: 0;"><iframe src="'+data.url+'" frameborder="0" height="100%" width="100%"></iframe></div>')
+    iframeBoxPro = htmlPro($('#iframeBoxPro'), '<div class="iframeBoxDiv" style="width: 100%; height: 100%; margin: 0;"></div>')
+        .find('.iframeBoxDiv').append(iframePro({ src: data.url, frameborder: 0, height: '100%', width: '100%' })).end()
         .dialog({
             width: 950,
             height: $(window).height(),
@@ -12873,13 +12826,14 @@ function openDialogDoc(param, forceDownload = false, _this = false) {
                 icon: 'ui-icon-print',
                 click: function(event) {
                     var htmlPrint = $('.iframeBoxDiv iframe').contents().find('html');
-                    $('#printBoxPro').addClass('hidePrint').html(htmlPrint);
+                    // htmlPrint e o <html> do iframe (objeto, nao texto): o .html(objeto) do jQuery era isto.
+                    $('#printBoxPro').addClass('hidePrint').empty().append(htmlPrint);
                     $('.infraAreaGlobal').addClass('hidePrint');
                     $('.ui-dialog').addClass('hidePrint');
                     window.print();
 
                     setTimeout(function(){ 
-                        $('#printBoxPro').removeClass('hidePrint').html('');
+                        $('#printBoxPro').removeClass('hidePrint').empty();
                         $('.infraAreaGlobal').removeClass('hidePrint');
                         $('.ui-dialog').removeClass('hidePrint');
                         resetDialogBoxPro('iframeBoxPro');
@@ -12917,8 +12871,7 @@ function openDialogDoc(param, forceDownload = false, _this = false) {
                 }
             }];
         resetDialogBoxPro('iframeBoxPro');
-        iframeBoxPro = $('#iframeBoxPro')
-            .html('<div class="iframeBoxDiv" style="width: 100%; margin: 10% 0; text-align: center;"><i class="fas fa-spinner fa-spin azulColor" style="font-size: 22pt;"></i></div>')
+        iframeBoxPro = htmlPro($('#iframeBoxPro'), '<div class="iframeBoxDiv" style="width: 100%; margin: 10% 0; text-align: center;"><i class="fas fa-spinner fa-spin azulColor" style="font-size: 22pt;"></i></div>')
             .dialog({
                 width: 500,
                 height: 200,
@@ -12928,7 +12881,7 @@ function openDialogDoc(param, forceDownload = false, _this = false) {
     }
 
     $.ajax({ url: href }).done(function (html) {
-        let $html = $(html);
+        let $html = lerHtmlPro(html);
         var urlArvore = $html.find("#ifrArvore").attr('src');
         $.ajax({ url: urlArvore }).done(function (htmlArvore) {
             var urlVisualizacao = $.map(htmlArvore.split('\n'), function(substr, i) {
@@ -12968,15 +12921,15 @@ function openDialogDoc(param, forceDownload = false, _this = false) {
 
                 } else {
                     resetDialogBoxPro('iframeBoxPro');
-                    iframeBoxPro = $('#iframeBoxPro')
-                        .html('<div class="iframeBoxDiv" style="width: 100%; height: 100%; margin: 0;"><iframe src="'+urlVisualizacao+'" frameborder="0" height="100%" width="100%"></iframe></div>')
+                    iframeBoxPro = htmlPro($('#iframeBoxPro'), '<div class="iframeBoxDiv" style="width: 100%; height: 100%; margin: 0;"></div>')
+                        .find('.iframeBoxDiv').append(iframePro({ src: urlVisualizacao, frameborder: 0, height: '100%', width: '100%' })).end()
                         .dialog({
                             width: 950,
                             height: $(window).height(),
                             title: (param.title ? param.title : ''),
                             close: function() { 
                                 iframeBoxPro = false;
-                                $('.iframeBoxPro').html('');
+                                $('.iframeBoxPro').empty();
                             },
                             buttons: btnDialogBoxPro
                         });
@@ -13004,32 +12957,6 @@ function openDialogDoc(param, forceDownload = false, _this = false) {
             resetDialogBoxPro('iframeBoxPro');
             alertaBoxPro('Error', 'exclamation-triangle', 'Erro ao acessar o documento.');
         }
-    });
-}
-function getContentDocSEI(param, callback) {
-    var urlProcesso = 'controlador.php?acao=procedimento_trabalhar&id_procedimento='+param.id_procedimento+'&id_documento='+param.id_documento;
-    $.ajax({ url: urlProcesso }).done(function (html) {
-        let $html = $(html);
-        var urlArvore = $html.find("#ifrArvore").attr('src');
-        $.ajax({ url: urlArvore }).done(function (htmlArvore) {
-            var urlVisualizacao = $.map(htmlArvore.split('\n'), function(substr, i) {
-                    return (substr.indexOf("'controlador.php?acao=documento_visualizar&acao_origem=procedimento_visualizar&id_documento="+param.id_documento+"&") !== -1) ? substr : null;
-                }).join('');
-                urlVisualizacao = (urlVisualizacao != '') ? urlVisualizacao.split("'")[1] : false;
-                urlVisualizacao = (urlVisualizacao) ? url_host+urlVisualizacao.replace('controlador.php', '') : false;
-                
-            if (urlVisualizacao) {
-                $.ajax({ url: urlVisualizacao }).done(function (contentDoc) {
-                    if (typeof callback === 'function') callback(contentDoc);
-                }).fail(function(data){
-                    alertaBoxPro('Error', 'exclamation-triangle', 'Erro ao acessar o documento.');
-                });
-            }
-        }).fail(function(data){
-            alertaBoxPro('Error', 'exclamation-triangle', 'Erro ao acessar o documento.');
-        });
-    }).fail(function(data){
-        alertaBoxPro('Error', 'exclamation-triangle', 'Erro ao acessar o documento.');
     });
 }
 function updateDialogDefinitionPro() {
@@ -13205,19 +13132,19 @@ function updateChecksumPro(hash) {
                          '    <td><label class="hash hashSHA256">'+hash.hashSHA256+'</label></td>'+
                          '  </tr>'+
                          '</table>'+
-                         '<div><a onclick="hashCompareDocToggle(this)" class="newLink link_line" style="cursor:pointer"><i class="fa fa-chevron-circle-down cinzaColor" style="margin: 3px 3px 0 0;"></i> Comparar documento</a></div>'+
+                         '<div><a data-spro-click="hashCompareDocToggle" class="newLink link_line" style="cursor:pointer"><i class="fa fa-chevron-circle-down cinzaColor" style="margin: 3px 3px 0 0;"></i> Comparar documento</a></div>'+
                          '<div class="hashCompareDoc" style="display:none;">'+
                          '          <input id="inputCompareDoc" style="font-size: 10pt; padding: 15px 10px;" type="file" placeholder="Clique ou arraste para carregar um documento">'+
                          '  <div id="outputompareDoc" style="border-radius: 10px; padding: 0 10px;"></div>'+
                          '</div>';
-    $('#hashIntegrityPro').html(tableIntegrity).find('label.hash').on('mouseup', function() { 
+    htmlPro($('#hashIntegrityPro'), tableIntegrity).find('label.hash').on('mouseup', function() { 
         selectTextPro($(this)[0]);
     });
     $('#inputCompareDoc').on('change', function() {
         var input = $('#inputCompareDoc')[0];
         if (input.files && input.files[0]) {
             centralizeDialogBox(dialogBoxPro);
-            $('#outputompareDoc').html('<i class="fas fa-sync-alt fa-spin azulColor" style="float: left;margin: 0 8px 0 0;"></i> Carregando dados...').css('background', '#fff');
+            htmlPro($('#outputompareDoc'), '<i class="fas fa-sync-alt fa-spin azulColor" style="float: left;margin: 0 8px 0 0;"></i> Carregando dados...').css('background', '#fff');
             var global = global || window;
             const reader = new global.FileReader();
             reader.onload = event => {
@@ -13248,8 +13175,7 @@ function compareChecksumPro(hash) {
                                  '    <td><label class="hash hashSHA256_compare">'+hash.hashSHA256+'</label></td>'+
                                  '  </tr>'+
                                  '</table>';
-    $('#outputompareDoc')
-        .html(tableIntegrityCompare)
+    htmlPro($('#outputompareDoc'), tableIntegrityCompare)
         .css('background',statusCompare.background)
         .find('label.hash').on('mouseup', function() { 
             selectTextPro($(this)[0]);
@@ -13259,8 +13185,7 @@ function compareChecksumPro(hash) {
 function openChecksumPro() {
     var htmlBox = '<div id="hashIntegrityPro"><i class="fas fa-sync-alt fa-spin azulColor" style="float: left;margin: 0 8px 0 0;"></i> Carregando dados...</div>';
     resetDialogBoxPro('dialogBoxPro');
-    dialogBoxPro = $('#dialogBoxPro')
-            .html('<div class="dialogBoxDiv">'+htmlBox+'</div>')
+    dialogBoxPro = htmlPro($('#dialogBoxPro'), '<div class="dialogBoxDiv">'+htmlBox+'</div>')
             .dialog({
                 title: "Visualizar C\u00F3digo de Integridade",
                 width: 650
@@ -13438,7 +13363,9 @@ function setNewDocDefault() {
     var now = moment().format('DD/MM/YYYY');
     if (form.length > 0 && ifrVisualizacao.find('#txtNumero').length ) {
         ifrVisualizacao.find('div.urgentePro').remove();
-        ifrVisualizacao.find('#txtNumero').css('width','46%').attr('data-oldtext',ifrVisualizacao.find('#txtNumero').val()).after('<div class="urgentePro" style="right: 48%;top: 10px;" onclick="parent.addUrgentPro(this)" onmouseover="return infraTooltipMostrar(\'Adicionar/remover marca de Urg\u00EAncia\');" onmouseout="return infraTooltipOcultar();"></div>');
+        // No SEI 5.0.6 o campo "Nome na Arvore" fica ao lado do Numero: alargar o Numero para 46% o escondia embaixo dele
+        // (o texto digitado sumia). So alarga quando o "Nome na Arvore" nao existe (layout antigo).
+        htmlPro(ifrVisualizacao.find('#txtNumero').css('width', ifrVisualizacao.find('#txtNomeArvore').length ? '' : '46%').attr('data-oldtext',ifrVisualizacao.find('#txtNumero').val()), '<div class="urgentePro" style="right: 48%;top: 10px;" data-spro-click="parent.addUrgentPro" data-spro-tip="Adicionar/remover marca de Urg\u00EAncia"></div>', 'after');
         formControlerAlterarDocumento(ifrVisualizacao);
     }
     if (form.length > 0 && typeof checkConfigValue !== 'undefined' && checkConfigValue('newdocdefault') ) {
@@ -13489,7 +13416,7 @@ function setNewProcDefault() {
     var now = moment().format('DD/MM/YYYY');
     if (form.length > 0 && $('#txtNumero').length ) {
         $('div.urgentePro').remove();
-        $('#txtDescricao').css('width','46%').attr('data-oldtext',$('#txtDescricao').val()).after('<div class="urgentePro" onclick="parent.addUrgentPro(this)" onmouseover="return infraTooltipMostrar(\'Adicionar/remover marca de Urg\u00EAncia\');" onmouseout="return infraTooltipOcultar();"></div>');
+        htmlPro($('#txtDescricao').css('width','46%').attr('data-oldtext',$('#txtDescricao').val()), '<div class="urgentePro" data-spro-click="parent.addUrgentPro" data-spro-tip="Adicionar/remover marca de Urg\u00EAncia"></div>', 'after');
         formControlerAlterarDocumento(ifrVisualizacao);
     }
     if (form.length > 0 && typeof checkConfigValue !== 'undefined' && checkConfigValue('newdocdefault') ) {
@@ -13524,12 +13451,12 @@ function setNewProcDefault() {
                                     palavras_pesquisa: siglaUnidadePesquisa
                                 },
                                 success: function(result){
-                                    var html_result = $(result.replace('<?xml version="1.0" encoding="iso-8859-1"?>','')).html();
-                                    var id_result = $(html_result).map(function(){ if ($(this).attr('descricao').indexOf('('+siglaUnidadePesquisa+')') !== -1) return {id: $(this).attr('id'), descricao: $(this).attr('descricao')} }).get();
+                                    var html_result = lerHtmlPro(result.replace('<?xml version="1.0" encoding="iso-8859-1"?>','')).html();
+                                    var id_result = lerHtmlPro(html_result).map(function(){ if ($(this).attr('descricao').indexOf('('+siglaUnidadePesquisa+')') !== -1) return {id: $(this).attr('id'), descricao: $(this).attr('descricao')} }).get();
                                     if (typeof id_result[0] !== 'undefined') {
                                         var hdnInteressadosProcedimento = id_result[0].id+'\u00B1'+id_result[0].descricao;
                                         $('#hdnInteressadosProcedimento').val(hdnInteressadosProcedimento);
-                                        $('#selInteressadosProcedimento').append('<option value="'+id_result[0].id+'">'+id_result[0].descricao+'</option>');
+                                        htmlPro($('#selInteressadosProcedimento'), '<option value="'+id_result[0].id+'">'+id_result[0].descricao+'</option>', 'append');
                                     }
                                 }
                             });
@@ -13598,11 +13525,11 @@ function insertIconBatchActions() {
 }
 function appendIconBatchActions(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
-    var htmlIconbatchActions =  '<a href="#" id="iconBatchActions" onclick="parent.getDocumentosActions();" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'A\u00E7\u00F5es em Lote\')"  tabindex="452" class="botaoSEI">'+
+    var htmlIconbatchActions =  '<a href="#" id="iconBatchActions" data-spro-click="parent.getDocumentosActions" data-spro-args="'+argsPro()+'" data-spro-tip="A\u00E7\u00F5es em Lote"  tabindex="452" class="botaoSEI">'+
                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+URL_SPRO+'icons/menu/acao_lote.svg" alt="A\u00E7\u00F5es em Lote" title="A\u00E7\u00F5es em Lote">'+
                                 '</a>';
     if (!ifrVisualizacao.find('#iconBatchActions').length) {
-        ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconbatchActions);
+        htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconbatchActions, 'append');
     }
     if (loop) { reagendarIconeBarraPro('appendIconBatchActions', appendIconBatchActions); }
 }
@@ -13611,11 +13538,11 @@ function insertIconAIActions() {
 }
 function appendIconAIActions(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
-    var htmlIconAIActions =  '<a href="#" id="iconAIActions" onclick="parent.initBoxAIActions();" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'Agente de IA\')"  tabindex="452" class="botaoSEI">'+
+    var htmlIconAIActions =  '<a href="#" id="iconAIActions" data-spro-click="parent.initBoxAIActions" data-spro-args="'+argsPro()+'" data-spro-tip="Agente de IA"  tabindex="452" class="botaoSEI">'+
                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+URL_SPRO+'icons/menu/botpro_icon.svg" alt="Agente de IA" title="Agente de IA">'+
                                 '</a>';
     if (!ifrVisualizacao.find('#iconAIActions').length) {
-        ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconAIActions);
+        htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconAIActions, 'append');
     }
     if (loop) { reagendarIconeBarraPro('appendIconAIActions', appendIconAIActions); }
 }
@@ -13634,11 +13561,11 @@ function insertIconFerramentasPdf() {
 function appendIconFerramentasPdf(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
     var titulo = 'Ferramentas de PDF';
-    var htmlIconFerramentasPdf =  '<a href="'+URL_SPRO+'html/ferramentas-pdf.html" target="_blank" rel="noopener" id="iconFerramentasPdf" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\''+titulo+'\')" tabindex="452" class="botaoSEI">'+
+    var htmlIconFerramentasPdf =  '<a href="'+URL_SPRO+'html/ferramentas-pdf.html" target="_blank" rel="noopener" id="iconFerramentasPdf" data-spro-tip="'+titulo+'" tabindex="452" class="botaoSEI">'+
                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+URL_SPRO+'icons/menu/ferramentas_pdf.svg" alt="'+titulo+'" title="'+titulo+'">'+
                                 '</a>';
     if (ifrVisualizacao.find('#iconFerramentasPdf').length == 0) {
-        ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconFerramentasPdf);
+        htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconFerramentasPdf, 'append');
     }
     // O iframe da visualizacao recarrega a cada clique num documento da arvore e
     // leva os icones junto: o reagendamento e o que os traz de volta. Usar o
@@ -13656,11 +13583,11 @@ function insertIconEstudioFluxo() {
 function appendIconEstudioFluxo(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
     var titulo = 'Est\u00FAdio de Fluxo';
-    var htmlIconEstudioFluxo =  '<a href="'+URL_SPRO+'html/fluxos.html" target="_blank" rel="noopener" id="iconEstudioFluxo" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\''+titulo+'\')" tabindex="452" class="botaoSEI">'+
+    var htmlIconEstudioFluxo =  '<a href="'+URL_SPRO+'html/fluxos.html" target="_blank" rel="noopener" id="iconEstudioFluxo" data-spro-tip="'+titulo+'" tabindex="452" class="botaoSEI">'+
                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+URL_SPRO+'icons/menu/fluxos.svg" alt="'+titulo+'" title="'+titulo+'">'+
                                 '</a>';
     if (ifrVisualizacao.find('#iconEstudioFluxo').length == 0) {
-        ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconEstudioFluxo);
+        htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconEstudioFluxo, 'append');
     }
     if (loop) { reagendarIconeBarraPro('appendIconEstudioFluxo', appendIconEstudioFluxo); }
 }
@@ -13677,11 +13604,11 @@ function insertIconHistoricoProcessos() {
 function appendIconHistoricoProcessos(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
     var titulo = 'Hist\u00F3rico de Processos Visitados';
-    var htmlIconHistorico =  '<a href="#" id="iconHistoricoProcessos" onclick="parent.getHistoryProcessosPro(); return false;" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\''+titulo+'\')" class="botaoSEI">'+
+    var htmlIconHistorico =  '<a href="#" id="iconHistoricoProcessos" data-spro-click="parent.getHistoryProcessosPro" data-spro-args="'+argsPro()+'" data-spro-tip="'+titulo+'" class="botaoSEI">'+
                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+iconeHistoricoBarraPro()+'" alt="'+titulo+'" title="'+titulo+'">'+
                                 '</a>';
     if (ifrVisualizacao.find('#iconHistoricoProcessos').length == 0) {
-        ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconHistorico);
+        htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconHistorico, 'append');
     }
     if (loop) { reagendarIconeBarraPro('appendIconHistoricoProcessos', appendIconHistoricoProcessos); }
 }
@@ -13690,11 +13617,11 @@ function insertIconCompareDocs() {
 }
 function appendIconCompareDocs(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
-    var htmlIconCompareDocs =  '<a href="#" id="iconCompareDocs" onclick="parent.initDialogCompareDocs();" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'Iniciar Comparador de Documentos\')"  tabindex="452" class="botaoSEI">'+
+    var htmlIconCompareDocs =  '<a href="#" id="iconCompareDocs" data-spro-click="parent.initDialogCompareDocs" data-spro-args="'+argsPro()+'" data-spro-tip="Iniciar Comparador de Documentos"  tabindex="452" class="botaoSEI">'+
                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+URL_SPRO+'icons/menu/compare_doc.svg" alt="Iniciar Comparador de Documentos" title="Iniciar Comparador de Documentos">'+
                                 '</a>';
     if (ifrVisualizacao.find('#iconCompareDocs').length == 0) {
-        ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconCompareDocs);
+        htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconCompareDocs, 'append');
     }
     if (loop) { reagendarIconeBarraPro('appendIconCompareDocs', appendIconCompareDocs); }
 }
@@ -13703,26 +13630,17 @@ function insertIconBatchDocs() {
 }
 function appendIconBatchDocs(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
-    var htmlIconBatchDocs =  '<a href="#" id="iconBatchDocs" onclick="parent.initDocLoteModalSelecaoDoc();" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'Iniciar Documentos em Lote\')"  tabindex="452" class="botaoSEI">'+
+    var htmlIconBatchDocs =  '<a href="#" id="iconBatchDocs" data-spro-click="parent.initDocLoteModalSelecaoDoc" data-spro-args="'+argsPro()+'" data-spro-tip="Iniciar Documentos em Lote"  tabindex="452" class="botaoSEI">'+
                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+URL_SPRO+'icons/menu/doc_lote.svg" alt="Iniciar Documentos em Lote" title="Iniciar Documentos em Lote">'+
                                 '</a>';
     if (ifrVisualizacao.find('#iconBatchDocs').length == 0) {
-        ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconBatchDocs);
+        htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconBatchDocs, 'append');
     }
     if (loop) { reagendarIconeBarraPro('appendIconBatchDocs', appendIconBatchDocs); }
 }
-function initDocLoteModalSelecaoDoc(TimeOut = 9000) {
+function initDocLoteModalSelecaoDoc() {
     if (document.documentElement.hasAttribute('data-seipro-documentos-lote')) { document.dispatchEvent(new CustomEvent('spro-documentos-lote-abrir')); return; }
-    if (TimeOut <= 0) { return; }
-    if (typeof $().chosen !== 'undefined' && typeof URL_SPRO !== 'undefined') { 
-        docLoteModalSelecaoDoc();
-    } else {
-        if (TimeOut == 9000) $.getScript(URL_SPRO+"js/lib/chosen.jquery.min.js");
-        setTimeout(function(){ 
-            initDocLoteModalSelecaoDoc(TimeOut - 100); 
-            if(typeof verifyConfigValue !== 'undefined' && verifyConfigValue('debugpage'))console.log('Reload initDocLoteModalSelecaoDoc'); 
-        }, 500);
-    }
+    alertaBoxPro('Error', 'exclamation-triangle', 'N\u00E3o foi poss\u00EDvel abrir os Documentos em Lote nesta tela. Recarregue a p\u00E1gina (F5) e tente de novo.');
 }
 function setProgressBarOnProcesso() {
     if (typeof arrayConfigAtividades !== 'undefined' && typeof arrayConfigAtividades.prescricoes !== 'undefined' && checkConfigValue('gerenciarprescricoes')) {
@@ -13764,11 +13682,11 @@ function appendIconCtrPrescricao(loop = true) {
         var iconLabel = localStorage.getItem('iconLabel');
         var iconBoxSlim = localStorage.getItem('seiSlim');
         var base64IconCtrPrescricao = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAAAXNSR0IB2cksfwAAAAlwSFlzAAALEwAACxMBAJqcGAAABFJJREFUeJztmG9MG2UYwFeyaTZwcSwx2WzLBjNxGx/mvuAHiYl+WGCML/uDMZWVAHPqNJsxS8acY1sy/DMzQRNzxj8fNNEYPxmTJc4P6jelQLtCS0t71/ZKodcrEOjd296fPr7vXTsKQgbxrsbIk/zy3uV67/3yXNvned9NmzZiI/4D0dba99Khvec+r7e/QhnBQdtZqssx0GiYYHPjFcpe1QH2KqchWCtPwwvH3jtjmGBT41WKTGrTwA+pxLLauH7IHNbKdmg79q5xgq3P91K1O7uhrrpIJ9Tt6FoXtYRqMpJ7O6H9xAfGCc7xcoUkJzfTKamfTskQSKgwEsmvC3eB0ajyBp9UKgiGCRYjzClUmJPBP7l+wSL3oso5w8WMFVT/x4KJKf+nbMILEdYFweDPmLsQmFgb5LPkHob985IpcjmVrxATH1/N0j2Agp0guqyAXLvxuFZ2gTCIR/adblMEScjpO/sRcwVQ+CIII4dAcNnwQ9dGZtAKmeH6lMx/v800QZTntiD2w7sofBlE3wksuEd78IPkRCLoqoGM78ht0+SKIfLf7kbx/l9E+nIeYUlxsOaBmcwM1Sli4PgXIv/VTtMFSSD+xxox9v5PiHk7I461gDD0ZEHGvixzOLsjB+YFf/OXmYU79rLIFUPKTmzPcV8/i2I3f0fhN0EcbcKiTywKDu0T0L2G78TIxcNZObRdgbSlrIJ54C0oz2zJpr55DE0OdKPo9UkxeAZEz9MgeBsjC4GTbRL9+iN5NWUhlFWuNOK8spXm5CN0Ev3GTo3JsekIMHxuMMLnGhJz0kP/mhi/IFtiXG4Pw0mf4AozTypMkRAGS3Ohabk3GFceL7sck5KraE7qwzJsqVgpPtzxeGIquKMq62Wla/RktjzZjKZQJZa7iSXkleUUGE8oWmul119St9WsN5a7wKSkh00XZLhcP40lVsvcOM6ce8VGQYVRVnrLVLnErLqVTkppehU5AnmtK3cyCngiii+eVjebJsgklaMri0mYHCTYX2F84g9wMwoMR+S/ZZDgjalPmSfIKTdCqwjGp8ZgIfAazLibYCzkwTLLBXW8MdlhmmCIk6hSMfKqQykJ2KlxEOnrIPhPauVubrgBfGG/9lr1zJU2rLKZHbVMLc9cdDoG85EByIZ7cIfThusvqcdW4DwvgjccLkiWSRD/eil6SQZnIMPcBkSaWIzgP6W1VsV6nHa3gIeZXZJFjxmLptm0rNVShpNv4f9AIDBJAWbYHwAxlzA9+ohfMelgRJfeA5Ix7ruBJTOapFv/Dp6fS4OFYJhg63PXKG3BvqNbX4iTBXh1Bz4+jXHCvkd19PN2vDh3LKGu2gl78WK9trCAJ3M4jt8ybuHe/EwvZStsfVgL6OftYLt/jNnWUbjuvM/iNYJT2/YwfG/mKBbU9lYM2jyyGS14qqXPUW9/9bOD9rPUP8ZGeJnqcnxk3PZbRkhbCIZNuBEbsRh/AXsKOj5cMZb5AAAAAElFTkSuQmCC';    
-        var htmlIconCtrPrescricao =  '<a href="#" id="iconCtrPrescicao" onclick="parent.getCtrPrescricao();" onmouseout="return infraTooltipOcultar();" onmouseover="return infraTooltipMostrar(\'Gerenciar Prescri\u00E7\u00F5es\')"  tabindex="452" class="botaoSEI '+(iconLabel ? 'iconLabel' : '')+' '+(iconBoxSlim ? 'iconBoxSlim' : '')+'">'+
+        var htmlIconCtrPrescricao =  '<a href="#" id="iconCtrPrescicao" data-spro-click="parent.getCtrPrescricao" data-spro-args="'+argsPro()+'" data-spro-tip="Gerenciar Prescri\u00E7\u00F5es"  tabindex="452" class="botaoSEI '+(iconLabel ? 'iconLabel' : '')+' '+(iconBoxSlim ? 'iconBoxSlim' : '')+'">'+
                                     '<img class="infraCorBarraSistema" tabindex="452" src="'+base64IconCtrPrescricao+'" alt="Gerenciar Prescri\u00E7\u00F5es" title="Gerenciar Prescri\u00E7\u00F5es">'+
                                     '</a>';
         if (ifrVisualizacao.find('#iconCtrPrescicao').length == 0) {
-            ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconCtrPrescricao);
+            htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconCtrPrescricao, 'append');
         }
         if (loop) { reagendarIconeBarraPro('appendIconCtrPrescricao', appendIconCtrPrescricao); }
     }
@@ -13807,13 +13725,13 @@ function appendIconDocCertidao(loop = true) {
 
         var newDocLink = jmespath.search(arrayLinksArvore, "[?name=='Incluir Documento'] | [0].url");
         var base64IconDocCertidao = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAxNpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuNi1jMTQ4IDc5LjE2NDAzNiwgMjAxOS8wOC8xMy0wMTowNjo1NyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iIHhtbG5zOnN0UmVmPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvc1R5cGUvUmVzb3VyY2VSZWYjIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6RUQ3ODhDOEI5OUQyMTFFQzhDNkZBNEM3ODE5MUQ3RkQiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6RUQ3ODhDOEE5OUQyMTFFQzhDNkZBNEM3ODE5MUQ3RkQiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIDIwMjAgTWFjaW50b3NoIj4gPHhtcE1NOkRlcml2ZWRGcm9tIHN0UmVmOmluc3RhbmNlSUQ9IjVEODg1QzYyOTVGOENCN0Y5QzcxMzg0RUE0NzVCNTVEIiBzdFJlZjpkb2N1bWVudElEPSI1RDg4NUM2Mjk1RjhDQjdGOUM3MTM4NEVBNDc1QjU1RCIvPiA8L3JkZjpEZXNjcmlwdGlvbj4gPC9yZGY6UkRGPiA8L3g6eG1wbWV0YT4gPD94cGFja2V0IGVuZD0iciI/Pr+rRM0AAAs8SURBVHjatFh7cFTVHf7OvXd37z6S7CaY94uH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';
-        var htmlIconNewDoc =    '<a href="#" onclick="parent.getDocCertidao();" id="iconDocCertidao" class="botaoSEI">'+
+        var htmlIconNewDoc =    '<a href="#" data-spro-click="parent.getDocCertidao" data-spro-args="'+argsPro()+'" id="iconDocCertidao" class="botaoSEI">'+
                                 '   <img class="infraCorBarraSistema" src="'+base64IconDocCertidao+'" alt="Gerar Certid\u00E3o de Documento Oficial com Sigilo" title="Gerar Certid\u00E3o de Documento Oficial com Sigilo">'+
                                 '</a>';
         var nativo = (id_documento && ifrArvore.find('#anchorImg'+id_documento+' img[src*="'+nameDocInterno+'"]').length) ? true : false;
         var assinado = (id_documento && ifrArvore.find('#iconA'+id_documento).length) ? true : false;
         if (newDocLink !== null && newDocLink != '' && ifrVisualizacao.find('#iconDocCertidao').length == 0 && nativo && assinado) {
-            ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconNewDoc);
+            htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconNewDoc, 'append');
         }
 
         if (loop) {
@@ -13865,7 +13783,7 @@ function appendIconNewDoc(loop = true) {
                             '   <img class="infraCorBarraSistema" src="imagens/sei_incluir_documento.gif" alt="Incluir Documento" title="Incluir Documento">'+
                             '</a>';
     if (newDocLink !== null && newDocLink != '' && ifrVisualizacao.find('a.botaoSEI[href*="acao=documento_escolher_tipo"]').length == 0) {
-        ifrVisualizacao.find('#divArvoreAcoes').prepend(htmlIconNewDoc);
+        htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconNewDoc, 'prepend');
     }
     if (loop) { reagendarIconeBarraPro('appendIconNewDoc', appendIconNewDoc); }
 }
@@ -13890,27 +13808,12 @@ function appendIconDynamicField(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
     if (ifrVisualizacao.find('#iconDynamicField').length == 0 && ifrArvore.find('span.infraArvoreNoSelecionado').closest('a').prev().find('img[src*="formulario1.gif"]').length > 0 ) {
         var base64IconDynamicField = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAyVpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuNi1jMTQ4IDc5LjE2NDAzNiwgMjAxOS8wOC8xMy0wMTowNjo1NyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvIiB4bWxuczp4bXBNTT0iaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wL21tLyIgeG1sbnM6c3RSZWY9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9zVHlwZS9SZXNvdXJjZVJlZiMiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIDIxLjAgKE1hY2ludG9zaCkiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6OTcwNzVBRjk4MkE3MTFFQ0EwQzJFQkVGNzNCNzNCQzciIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6OTcwNzVBRkE4MkE3MTFFQ0EwQzJFQkVGNzNCNzNCQzciPiA8eG1wTU06RGVyaXZlZEZyb20gc3RSZWY6aW5zdGFuY2VJRD0ieG1wLmlpZDo1ODVFRkVBMjgyOTExMUVDQTBDMkVCRUY3M0I3M0JDNyIgc3RSZWY6ZG9jdW1lbnRJRD0ieG1wLmRpZDo5NzA3NUFGODgyQTcxMUVDQTBDMkVCRUY3M0I3M0JDNyIvPiA8L3JkZjpEZXNjcmlwdGlvbj4gPC9yZGY6UkRGPiA8L3g6eG1wbWV0YT4gPD94cGFja2V0IGVuZD0iciI/PjLf6nQAAAXeSURBVHja7Fhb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';
-        var htmlIconDynamicField =  '<a href="#" id="iconDynamicField" onclick="parent.openCamposDinamicosForm();" tabindex="452" class="botaoSEI">'+
+        var htmlIconDynamicField =  '<a href="#" id="iconDynamicField" data-spro-click="parent.openCamposDinamicosForm" data-spro-args="'+argsPro()+'" tabindex="452" class="botaoSEI">'+
                                  '<img class="infraCorBarraSistema" tabindex="452" src="'+base64IconDynamicField+'" alt="Adicionar campos din\u00E2micos do formul\u00E1rio" title="Adicionar campos din\u00E2micos do formul\u00E1rio">'+
                                  '</a>';
-            ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconDynamicField);
+            htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconDynamicField, 'append');
     }
     if (loop) { reagendarIconeBarraPro('appendIconDynamicField', appendIconDynamicField); }
-}
-function insertIconFormSheet() {
-    waitLoadPro($('#ifrArvore').contents(), '#divArvore', 'img[src*="formulario1.gif"]', appendIconFormSheet);
-}
-function appendIconFormSheet(loop = true) {
-    var ifrArvore = $('#ifrArvore').contents();
-    var ifrVisualizacao = $($ifrVisualizacao).contents();
-    if (ifrVisualizacao.find('#iconFormSheet').length == 0 && ifrArvore.find('span.infraArvoreNoSelecionado').closest('a').prev().find('img[src*="formulario1.gif"]').length > 0 ) {
-        var base64IconFormSheet = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAA4NpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuNi1jMTQ4IDc5LjE2NDAzNiwgMjAxOS8wOC8xMy0wMTowNjo1NyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iIHhtbG5zOnN0UmVmPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvc1R5cGUvUmVzb3VyY2VSZWYjIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtcE1NOk9yaWdpbmFsRG9jdW1lbnRJRD0ieG1wLmRpZDpkNDkxZTA3Ni04ZjNkLTQ0MzctOTAxMS02MDAwOTNlYTQ0OGEiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6QUY1NEE2MzM4N0QwMTFFQzkxMzY4RjBERUI1MTJBOEYiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6QUY1NEE2MzI4N0QwMTFFQzkxMzY4RjBERUI1MTJBOEYiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIDIxLjAgKE1hY2ludG9zaCkiPiA8eG1wTU06RGVyaXZlZEZyb20gc3RSZWY6aW5zdGFuY2VJRD0ieG1wLmlpZDpiMjRmYmE0Mi1iN2UyLTQ0NmEtYWMzMS04MjAzNjhiNTg3YzkiIHN0UmVmOmRvY3VtZW50SUQ9ImFkb2JlOmRvY2lkOnBob3Rvc2hvcDpiNDkyMWRjZi1kZDNhLTI4NGYtOWEyMC1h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';
-        var htmlIconFormSheet =  '<a href="#" id="iconFormSheet" onclick="parent.openFormSheet();" tabindex="452" class="botaoSEI">'+
-                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+base64IconFormSheet+'" alt="Salvar dados na planilha" title="Salvar dados na planilha">'+
-                                 '</a>';
-            ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconFormSheet);
-    }
-    if (loop) { reagendarIconeBarraPro('appendIconFormSheet', appendIconFormSheet); }
 }
 // O link de download fica no iframe interno a partir do SEI 4.1, que ainda pode estar carregando
 // quando a barra chama esta funcao: o conteudo e resolvido de novo a cada tentativa.
@@ -13927,11 +13830,10 @@ function insertIconIntegrity(TimeOut = 6000) {
 function appendIconIntegrity(loop = true) {
     var ifrVisualizacao = $($ifrVisualizacao).contents();
     if (ifrVisualizacao.find('#iconIntegrityPro').length == 0 ) {
-        var base64IconIntegrity = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAyVpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuNi1jMTQ4IDc5LjE2NDAzNiwgMjAxOS8wOC8xMy0wMTowNjo1NyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvIiB4bWxuczp4bXBNTT0iaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wL21tLyIgeG1sbnM6c3RSZWY9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9zVHlwZS9SZXNvdXJjZVJlZiMiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIDIxLjAgKE1hY2ludG9zaCkiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6MDgxQ0NGRjUyNkNEMTFFQkFCOUJEQUI3RTE0QTRDODQiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6MDgxQ0NGRjYyNkNEMTFFQkFCOUJEQUI3RTE0QTRDODQiPiA8eG1wTU06RGVyaXZlZEZyb20gc3RSZWY6aW5zdGFuY2VJRD0ieG1wLmlpZDowODFDQ0ZGMzI2Q0QxMUVCQUI5QkRBQjdFMTRBNEM4NCIgc3RSZWY6ZG9jdW1lbnRJRD0ieG1wLmRpZDowODFDQ0ZGNDI2Q0QxMUVCQUI5QkRBQjdFMTRBNEM4NCIvPiA8L3JkZjpEZXNjcmlwdGlvbj4gPC9yZGY6UkRGPiA8L3g6eG1wbWV0YT4gPD94cGFja2V0IGVuZD0iciI/Pm2LucYAAAbsSURBVHja7FhZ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';
-        var htmlIconIntegrity =  '<a href="#" id="iconIntegrityPro" onclick="parent.getChecksumPro();" tabindex="452" class="botaoSEI">'+
-                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+base64IconIntegrity+'" alt="Visualizar C\u00F3digo de Integridade (Hashcode)" title="Visualizar C\u00F3digo de Integridade (Hashcode)">'+
+        var htmlIconIntegrity =  '<a href="#" id="iconIntegrityPro" data-spro-click="parent.getChecksumPro" data-spro-args="'+argsPro()+'" tabindex="452" class="botaoSEI">'+
+                                 '<img class="infraCorBarraSistema" tabindex="452" src="'+URL_SPRO+'icons/menu/hashcode.svg" alt="Visualizar C\u00F3digo de Integridade (Hashcode)" title="Visualizar C\u00F3digo de Integridade (Hashcode)">'+
                                  '</a>';
-            ifrVisualizacao.find('#divArvoreAcoes').append(htmlIconIntegrity);
+            htmlPro(ifrVisualizacao.find('#divArvoreAcoes'), htmlIconIntegrity, 'append');
     }
     if (loop) { reagendarIconeBarraPro('appendIconIntegrity', appendIconIntegrity); }
 }
@@ -14278,7 +14180,7 @@ function getUnidadesPermissaoSEI() {
                 $.ajax({ 
                     url: url
                 }).done(function (html) {
-                    var $html = $(html);
+                    var $html = lerHtmlPro(html);
                     var param = [];
                         $html.find('form#frmInfraSelecaoUnidade div#divInfraAreaTabela table tbody tr').each(function() {
                             let _this = $(this);
@@ -14311,7 +14213,7 @@ function changeUnidadeSEI(url, idUnidade) {
         $.ajax({ 
             url: url
         }).done(function (html) {
-            let $html = $(html);
+            let $html = lerHtmlPro(html);
             let param = {};
             let form = $html.find('form#frmProcedimentoControlar');
                 form.find("input[type=hidden]").map(function () {
@@ -14339,9 +14241,9 @@ function setSelectUnidadePro() {
                                 let selected = $('#lnkInfraUnidade').text() == v.sigla ? 'selected' : '';
                                 return `<option value="${v.id}" ${selected}>${v.sigla} (${v.orgao})</option>`  
                                 }).join('');
-        let htmlSelect = `<select data-url="${url}" style="width: 200px;" onchange="_changeUnidadeSEI(this)" id="changeUnidadeSEIPro">${htmlOptionsUnidades}</select>`;
+        let htmlSelect = `<select data-url="${url}" style="width: 200px;" data-spro-change="_changeUnidadeSEI" id="changeUnidadeSEIPro">${htmlOptionsUnidades}</select>`;
         $('#changeUnidadeSEIPro').remove();
-        $('#divInfraBarraSistemaPadraoD .input-group.align-self-center').html(htmlSelect);
+        htmlPro($('#divInfraBarraSistemaPadraoD .input-group.align-self-center'), htmlSelect);
         if (verifyConfigValue('substituiselecao') && typeof $().chosen === 'function') {
             $('#changeUnidadeSEIPro').chosen({
                 placeholder_text_single: ' ', 
@@ -14385,7 +14287,7 @@ function appendStyleNewIcons(ifrVisualizacao, backgroundColor) {
 
     if (ifrVisualizacao.find('style[data-style="seipro-styleicon"]').length == 0) {
         var color = (backgroundColor && getBrightnessColor(backgroundColor) > 125) ? '#515151' : '#ffffff';
-        ifrVisualizacao.find('head').prepend("<style type='text/css' data-style='seipro-styleicon'>"
+        estiloPro(ifrVisualizacao, 'seipro-styleicon', ""
                         +"   body.seiSlim .iconBoxSlim.botaoSEI:hover {\n"
                         +"      background: "+backgroundColor+" !important;\n"
                         +"   }\n"
@@ -14393,7 +14295,7 @@ function appendStyleNewIcons(ifrVisualizacao, backgroundColor) {
                         +"   .seiSlim .iconBoxSlim.botaoSEI:hover::before {\n"
                         +"      color: "+color+" !important;\n"
                         +"   }\n"
-                        +"</style>");
+                        , { posicao: 'prepend' });
         ifrVisualizacao.find('body').addClass('seiSlim').addClass('seiSlim_view');
         if (localStorage.getItem('darkModePro')) {
             ifrVisualizacao.find('body').addClass('dark-mode');
@@ -14424,7 +14326,7 @@ function replaceNewIcons(element) {
             var title = $(this).find('img').attr('title');
             $(this).addClass('iconBoxSlim');
             if (localStorage.getItem('iconLabel') && typeof title !== 'undefined' && title != '') { 
-                $(this).addClass('iconLabel').append('<span class="newIconTitle">'+title+'</span>'); 
+                htmlPro($(this).addClass('iconLabel'), '<span class="newIconTitle">'+title+'</span>', 'append'); 
             } else {
                 $(this).attr('onmouseover', 'return infraTooltipMostrar(\''+title+'\')').attr('onmouseout', 'return infraTooltipOcultar()');
             }
@@ -14527,12 +14429,11 @@ function initBoxSearchProtocoloSEI() {
                     '       </table>'+
                     '    </div>'+
                     '    <div class="ui-dialog-buttonpane actionsResultProtocoloSEI">'+
-                    '        <button type="button" class="ui-button ui-corner-all ui-widget" onclick="copyTableResultProtocoloSEI()">Copiar Tabela</button>'+
-                    '        <button type="button" class="ui-button ui-corner-all ui-widget" onclick="downloadTableResultProtocoloSEI()">Baixar CSV</button>'+
+                    '        <button type="button" class="ui-button ui-corner-all ui-widget" data-spro-click="copyTableResultProtocoloSEI" data-spro-args="'+argsPro()+'">Copiar Tabela</button>'+
+                    '        <button type="button" class="ui-button ui-corner-all ui-widget" data-spro-click="downloadTableResultProtocoloSEI" data-spro-args="'+argsPro()+'">Baixar CSV</button>'+
                     '    </div>'+
                     '</div>';
-    dialogBoxPro = $('#dialogBoxPro')
-        .html('<div class="dialogBoxDiv">'+htmlBox+'</div>')
+    dialogBoxPro = htmlPro($('#dialogBoxPro'), '<div class="dialogBoxDiv">'+htmlBox+'</div>')
         .dialog({
             title: "Pesquisar Link Permanente",
             width: 300,
@@ -14604,20 +14505,20 @@ function setNewDoc(id_procedimento, id_tipo_documento, insertHtml = false, openP
     if (!checkProcessoSigiloso()) {
         var href = url_host.replace('controlador.php','')+'controlador.php?acao=procedimento_trabalhar&id_procedimento='+String(id_procedimento);
         $.ajax({ url: href }).done(function (html) {
-            let $html = $(html);
+            let $html = lerHtmlPro(html);
             var urlArvore = $html.find("#ifrArvore").attr('src');
             $.ajax({ url: urlArvore }).done(function (htmlArvore) {
-                var $htmlArvore = $(htmlArvore);
+                var $htmlArvore = lerHtmlPro(htmlArvore);
                 var textLink = $htmlArvore.filter('script').not('[src*="js"]').text();
                 var arrayLinksArvoreDoc = getLinksInText(textLink);
                 var urlNewDoc = arrayLinksArvoreDoc.filter(function(v){ return v.indexOf('acao=documento_escolher_tipo') !== -1 });
                 if (urlNewDoc) {
                     $.ajax({ url: urlNewDoc }).done(function (htmlNewDoc) {
-                        let $htmlNewDoc = $(htmlNewDoc);
+                        let $htmlNewDoc = lerHtmlPro(htmlNewDoc);
                         var urlDoc = $htmlNewDoc.find('a[href*="&id_serie='+id_tipo_documento+'&"]').attr('href');
                         console.log(urlDoc, id_tipo_documento);
                             if (!getFormDocPro($htmlNewDoc, urlDoc, id_tipo_documento, function (htmlDoc) {
-                                    var $htmlDoc = $(htmlDoc);
+                                    var $htmlDoc = lerHtmlPro(htmlDoc);
                                     var form = $htmlDoc.find('#frmDocumentoCadastro');
                                     var hrefForm = form.attr('action');
                                     var param = {};
@@ -14674,7 +14575,7 @@ function setNewDoc(id_procedimento, id_tipo_documento, insertHtml = false, openP
                                             var ifrArvore = $('#ifrArvore');
                                             if (status) {
                                                 console.log('Documento gerado com sucesso');
-                                                var $htmlResult = $(htmlResult);
+                                                var $htmlResult = lerHtmlPro(htmlResult);
                                                 var urlEditor = [];
                                                 var idUser = false;
                                                 $.each($htmlResult.text().split('\n'), function(i, v){
@@ -14725,7 +14626,7 @@ function setNewProc(id_tipo_procedimento, id_tipo_documento) {
     var urlInitProc = $(mainMenu+' a[href*="acao=procedimento_escolher_tipo"]').attr('href');
     if (urlInitProc !== null) {
         $.ajax({ url: urlInitProc }).done(function (htmlInitProc) {
-            var $htmlInitProc = $(htmlInitProc);
+            var $htmlInitProc = lerHtmlPro(htmlInitProc);
             var form = $htmlInitProc.find('#frmIniciarProcessoEscolhaTipo');
             var hrefForm = form.attr('action');
             var param = {};
@@ -14741,11 +14642,11 @@ function setNewProc(id_tipo_procedimento, id_tipo_documento) {
                     data: param,
                     url: hrefForm
                 }).done(function (htmlFullList) {
-                    let $htmlFullList = $(htmlFullList);
+                    let $htmlFullList = lerHtmlPro(htmlFullList);
                     var urlProc = $htmlFullList.find('a[href*="procedimento_escolher_tipo&id_tipo_procedimento='+id_tipo_procedimento+'"]').attr('href');
                     if (urlProc !== null) {
                         $.ajax({ url: urlProc }).done(function (htmlFormProc) {
-                            var $htmlFormProc = $(htmlFormProc);
+                            var $htmlFormProc = lerHtmlPro(htmlFormProc);
                             var form = $htmlFormProc.find('#frmProcedimentoCadastro');
                             var hrefForm = form.attr('action');
                             var param = {};
@@ -14799,7 +14700,7 @@ function setNewProc(id_tipo_procedimento, id_tipo_documento) {
                                 }).done(function (htmlResult) {
                                     var status = (xhr.responseURL.indexOf('controlador.php?acao=procedimento_trabalhar&acao_origem=procedimento_gerar') !== -1) ? true : false;
                                     if (status) {
-                                        var $htmlResult = $(htmlResult);
+                                        var $htmlResult = lerHtmlPro(htmlResult);
                                         var linkProc = $htmlResult.find('#ifrArvore').attr('src');
                                         var id_procedimento = (linkProc !== null) ? getParamsUrlPro(linkProc).id_procedimento : false;
                                             id_procedimento = (typeof id_procedimento !== 'undefined') ? id_procedimento : false;
@@ -14823,8 +14724,7 @@ function setNewProc(id_tipo_procedimento, id_tipo_documento) {
     }
 }
 function setSizeIframePro(tLeft, saveSize = true) {
-      $('head').find('style[data-style="seipro-sizeiframe"]').remove();
-      $('head').prepend(  "<style type='text/css' data-style='seipro-sizeiframe'> "
+      estiloPro(document, 'seipro-sizeiframe', " "
                           +"  .seiSlim:not(.newSEI) iframe#ifrArvore {\n"
                           +"      width: "+(tLeft-6)+"px !important;\n"
                           +"  }\n"
@@ -14836,7 +14736,7 @@ function setSizeIframePro(tLeft, saveSize = true) {
                           +"  .seiSlim:not(.newSEI) iframe#ifrConteudoVisualizacao {\n"
                           +"      width: calc(78vw - "+(tLeft-6)+"px) !important;\n"
                           +"  }\n"
-                          +"</style>");
+                          , { posicao: 'prepend' });
     if (saveSize) setOptionsPro('iframeSizeSlimPro',tLeft);
     if (isNewSEI) $('#divIframeArvore').css('width',tLeft);
 }
@@ -15051,7 +14951,8 @@ function fnJqueryPro() {
         $(this).contents().each(function () {
             if (this.nodeType === 3) //Node.TEXT_NODE
             {
-                $(this).replaceWith(getText(this).replace(regex, replacement));
+                // O texto do no e TEXTO: escapado antes de ganhar as tags do destaque.
+                htmlPro($(this), atributoPro(getText(this)).replace(regex, replacement), 'replace');
             }
             else if (!opts.ignoreChildNodes) {
                 $(this).wrapInTag(opts);
@@ -15113,7 +15014,7 @@ function fnJqueryPro() {
     if (isSEI_5) $('body').addClass('isSEI_5');
     initModalNewSEISigiloso();
 }
-$(document).ready(function () { fnJqueryPro() });
+if (!sproCedeAoModulo()) { $(document).ready(function () { fnJqueryPro() }); }
 
 
 function loadStyleDesign(body = $('body'), secondClass = false) {
@@ -15156,7 +15057,6 @@ function scriptVisualizacaoPro(ifrV) {
     if (typeof loadFontIcons === 'function') loadFontIcons('head', ifrV);
     if (typeof checkPageVisualizacao === 'function') checkPageVisualizacao();
     if (typeof checkPageAtividadesVisualizacao === 'function') checkPageAtividadesVisualizacao();
-    if (typeof checkPageFavoritosVisualizacao === 'function') checkPageFavoritosVisualizacao();
 }
 
 function loadScriptArvorePro() {
@@ -15178,7 +15078,7 @@ function initLoadSeiProArvore(TimeOut = 1000) {
     }
 }
 // Subscreve funcao nativa do SEI
-if (localStorage.getItem('seiSlim') && !isNewSEI) {
+if (!sproCedeAoModulo()) { if (localStorage.getItem('seiSlim') && !isNewSEI) {
     function movemouse(e) { 
         if (e == null) { e = window.event } 
         if (e.button <= 1 && isdrag){
@@ -15210,7 +15110,7 @@ if (localStorage.getItem('seiSlim') && !isNewSEI) {
     }
 } else if (localStorage.getItem('seiSlim') && isNewSEI && typeof $().resizable === 'function') {
     loadResizeIframeArvoreNewSEI();
-}
+} }
 function loadResizeIframeArvoreNewSEI() {
     if ($("#divIframeArvore").length) {
         setTimeout(() => {
@@ -15254,4 +15154,4 @@ function loadScriptPro() {
         });
     }
 }
-loadScriptPro();
+if (!sproCedeAoModulo()) { loadScriptPro(); }
