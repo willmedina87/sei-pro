@@ -60,6 +60,7 @@ export function montar(): FerramentaMontada {
   let textosPaginas = new Map<number, TextoPagina>();
   let tiposAnalisados = new Set<TipoDado>();
   let opcionaisAbertos = false;
+  let mascararCpfLgpdAtivo = false;
   let paginas: PaginaTarjar[] = [];
   // Começa em 1 e é ajustada assim que as dimensões do documento são
   // conhecidas: ver `escalaParaCaber`.
@@ -380,17 +381,23 @@ export function montar(): FerramentaMontada {
     despachar({ tipo: "aplicando", feito: 0, total: estado.totalPaginas });
 
     try {
-      const [{ tarjarPdf }, { criarLeitorTextoPdfJs }] = await Promise.all([
+      const [{ tarjarPdf }, { criarLeitorTextoPdfJs }, { mascararDocumentoLgpd }] = await Promise.all([
         import("@/lib/ferramentas/tarjar/tarjar"),
         import("@/lib/ferramentas/tarjar/rasterizar"),
+        import("@/lib/ferramentas/tarjar/deteccao"),
       ]);
-      const tarjas = ativas.flatMap((m) =>
-        m.caixas.map((caixa) => ({
+      const tarjas = ativas.flatMap((m) => {
+        const textoMascara =
+          mascararCpfLgpdAtivo && m.tipo !== "manual" && m.caixas.length === 1
+            ? (mascararDocumentoLgpd(m.textoSuprimido, m.tipo) ?? undefined)
+            : undefined;
+        return m.caixas.map((caixa) => ({
           pagina: m.pagina,
           caixa,
           textoSuprimido: m.textoSuprimido,
-        })),
-      );
+          textoMascara,
+        }));
+      });
 
       const rel = await tarjarPdf(arquivo, {
         tarjas,
@@ -977,6 +984,26 @@ export function montar(): FerramentaMontada {
           )
         : null;
 
+    const opcaoMascaraCpf = el(
+      "div",
+      { class: "fpdf-tarjar__mascara" },
+      el("input", {
+        type: "checkbox",
+        id: "tarjar-mascara-cpf-lgpd",
+        checked: mascararCpfLgpdAtivo,
+        disabled: ocupado,
+        onchange: (ev: Event) => {
+          mascararCpfLgpdAtivo = (ev.target as HTMLInputElement).checked;
+          despachar({ tipo: "limparResultado" });
+        },
+      }),
+      el(
+        "label",
+        { for: "tarjar-mascara-cpf-lgpd" },
+        "Mascarar documentos pessoais no padrão LGPD (CPF, RG, Data de nasc., PIS, CNH e Título)",
+      ),
+    );
+
     repor(
       painelConteudo,
       el(
@@ -984,6 +1011,7 @@ export function montar(): FerramentaMontada {
         {},
         `${estado.marcacoes.length} ${estado.marcacoes.length === 1 ? "ocorrência" : "ocorrências"}`,
       ),
+      opcaoMascaraCpf,
       tipos,
       opcionais,
       avisoSemTexto,
