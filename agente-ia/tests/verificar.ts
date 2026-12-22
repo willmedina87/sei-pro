@@ -56,7 +56,19 @@ import {
   verificarSecaoArquivoNoModulo,
   verificarSemChamadasExternasNoModulo,
 } from "./verificar-modo-modulo";
+import { verificarMonitorDiff } from "./monitor-diff.test";
 import { resumo } from "./util";
+
+// Node 21+ define `globalThis.navigator` apenas com getter; alguns testes de UI
+// atribuem mocks de clipboard diretamente em `globalThis.navigator`.
+const descNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+if (descNav && !descNav.writable && !descNav.set && descNav.configurable) {
+  Object.defineProperty(globalThis, "navigator", {
+    value: globalThis.navigator,
+    writable: true,
+    configurable: true,
+  });
+}
 
 await verificarMotor();
 await verificarFavoritosTool();
@@ -143,6 +155,7 @@ await verificarArquivoDoModuloNaExtensao();
 await verificarSecaoArquivoNoModulo();
 await verificarSemChamadasExternasNoModulo();
 await verificarEstudioNoModulo();
+await verificarMonitorDiff();
 // Por último: monta o painel inteiro com globais trocadas (e o import do painel liga um, parado).
 await verificarPainelNoModulo();
 resumo();

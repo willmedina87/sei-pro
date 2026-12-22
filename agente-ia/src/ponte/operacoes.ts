@@ -304,7 +304,7 @@ export const OPERACOES: Record<string, Op> = {
       processos: r.processos.map((p) =>
         p.sigiloso
           ? { protocolo: p.protocolo, grupo: p.grupo, sigiloso: true }
-          : { protocolo: p.protocolo, grupo: p.grupo, tipo: p.tipo, especificacao: p.especificacao, novo: p.novo, atribuido: p.atribuido, sinais: p.sinais },
+          : { protocolo: p.protocolo, grupo: p.grupo, tipo: p.tipo, especificacao: p.especificacao, novo: p.novo, documentoNovo: p.documentoNovo, atribuido: p.atribuido, sinais: p.sinais },
       ),
     };
   },

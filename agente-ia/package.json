@@ -8,6 +8,7 @@
     "build": "npm run verificar && node build.mjs",
     "build:rapido": "node build.mjs",
     "tipos": "tsc --noEmit",
+    "test": "npm run verificar",
     "verificar": "tsx tests/verificar.ts",
     "evals": "tsx evals/rodar.ts"
   },
