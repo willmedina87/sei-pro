@@ -145,7 +145,7 @@ export class Acumulador {
   }
 }
 
-export type Servico = "openrouter" | "openai" | "gemini" | "anthropic" | "compativel" | "orgao";
+export type Servico = "openrouter" | "openai" | "gemini" | "anthropic" | "compativel" | "orgao" | "ponte_manual";
 
 export interface ServicoInfo {
   nome: string;
@@ -227,7 +227,23 @@ export const SERVICOS: Record<Servico, ServicoInfo> = {
     exemploChave: "",
     ajuda: "Serviço de IA configurado pelo órgão no módulo do SEI Pro; não precisa de chave.",
   },
+  // Sem chave e sem rede: Monitor Local + pacote anonimizado copiado à mão
+  // para a IA institucional (ex.: Gemini Edu), que não fornece chave de API.
+  ponte_manual: {
+    nome: "Sem chave de API \u2014 Ponte Gemini Edu",
+    url: "",
+    exemploChave: "",
+    ajuda: "Nada sai do navegador sozinho: o Monitor Local compara a caixa do SEI na m\u00E1quina e a Ponte monta um texto anonimizado para voc\u00EA copiar e colar na IA da institui\u00E7\u00E3o. A resposta colada de volta \u00E9 reidratada s\u00F3 na mem\u00F3ria.",
+    modeloPadrao: "gemini-edu-manual",
+  },
 };
+
+/** Modo sem chave: o painel não conversa com nenhum serviço de IA pela rede. */
+export function ehServicoPonteManual(servico: Servico | undefined): boolean {
+  return servico === "ponte_manual";
+}
+
+export const RECADO_PONTE_MANUAL = "Modo Ponte Gemini Edu: o painel n\u00E3o envia nada a servi\u00E7os de IA. Use a aba Ponte para copiar o pacote anonimizado e colar a resposta.";
 
 /**
  * No serviço "compatível" o campo de modelo era um `<input list=datalist>`. O
@@ -592,6 +608,15 @@ export function limparAssinaturasDeOutro(mensagens: PedidoLLM["mensagens"], mode
 }
 
 export function criarProvedor(o: OpcoesProvedor): Provedor {
+  if (ehServicoPonteManual(o.servico)) {
+    // Fail-closed: no modo sem chave nada vai para a rede, nem por engano.
+    return {
+      modelo: o.modelo || SERVICOS.ponte_manual.modeloPadrao || "",
+      async conversar(): Promise<RespostaLLM> {
+        throw new ErroProvedor(RECADO_PONTE_MANUAL, 0, "ponte_manual");
+      },
+    };
+  }
   const fazer = o.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const servico = o.servico ?? "openrouter";
   const openrouter = servico === "openrouter";
@@ -730,6 +755,7 @@ export interface ModeloDisponivel {
 export async function listarModelos(o: { servico?: Servico; url?: string; chave?: string; fetch?: typeof fetch } = {}): Promise<ModeloDisponivel[]> {
   const f = o.fetch ?? fetch;
   const servico = o.servico ?? "openrouter";
+  if (ehServicoPonteManual(servico)) return []; // sem rede: nada a listar
   const endereco = enderecoDe({ servico, url: o.url }, "/models");
   if (servico === "orgao") return listarModelosDoOrgao(f, endereco);
   if (servico !== "openrouter") {
@@ -819,6 +845,7 @@ const catalogosDeVisao = new WeakMap<typeof fetch, Promise<Map<string, boolean |
  * nos demais serviços a resposta é `null` e quem decide é a tentativa (ver `ehErroDeImagem`).
  */
 export async function aceitaImagem(o: { servico: Servico; modelo: string; fetch?: typeof fetch }): Promise<boolean | null> {
+  if (ehServicoPonteManual(o.servico)) return false; // a Ponte é só texto
   if (o.servico === "orgao") {
     // A lista do órgão já diz quem enxerga imagem; falha da lista não decide nada (cai na tentativa).
     const f = o.fetch ?? fetch;
@@ -862,6 +889,7 @@ export async function conferirChave(o: { chave: string; servico?: Servico; url?:
   const f = o.fetch ?? fetch;
   const servico = o.servico ?? "openrouter";
   if (servico === "orgao") return { ok: true }; // sem chave: quem autoriza é a sessão do SEI
+  if (ehServicoPonteManual(servico)) return { ok: true }; // sem chave e sem rede
   if (servico !== "openrouter") {
     const r = await f(`${base({ servico, url: o.url })}/models`, { headers: cabecalhos(servico, o.chave) });
     return { ok: r.ok };

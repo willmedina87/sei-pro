@@ -126,6 +126,8 @@ export interface Config {
   memoria: boolean;
   /** Modelo das tarefas auxiliares (vazio = o mesmo da conversa). */
   modeloAuxiliar: string;
+  /** Ditado por voz do navegador (opt-in; desligado por padrão). */
+  ditadoVoz?: boolean;
 }
 
 type Item =

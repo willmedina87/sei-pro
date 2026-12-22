@@ -29,7 +29,13 @@ export function configPadrao(): Config {
     cache: true,
     memoria: true,
     modeloAuxiliar: "",
+    ditadoVoz: false,
   };
+}
+
+/** Verdadeiro quando o painel está operando sem chave de API (Ponte Gemini Edu). */
+export function ehPonteManual(c: Pick<Config, "servico"> | null | undefined): boolean {
+  return c?.servico === "ponte_manual";
 }
 
 /** O que a regra do modo módulo mexe; serve à config do painel e à do Estúdio de Fluxo. */

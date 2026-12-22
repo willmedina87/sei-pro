@@ -164,8 +164,9 @@ export interface ConfigIA {
   cache: boolean;
 }
 
-/** Há IA para "aprender de processo modelo"? Na extensão, a chave do usuário; no módulo, a do órgão. */
-export const iaDisponivel = (c: Pick<ConfigIA, "chave">, modulo: boolean = modoModulo()): boolean => modulo || Boolean(c.chave);
+/** Há IA para "aprender de processo modelo"? Na extensão, a chave do usuário (exceto na Ponte manual); no módulo, a do órgão. */
+export const iaDisponivel = (c: Pick<ConfigIA, "chave"> & Partial<Pick<ConfigIA, "servico">>, modulo: boolean = modoModulo()): boolean =>
+  modulo || (c.servico !== "ponte_manual" && Boolean(c.chave));
 
 /**
  * O que vai a `criarProvedor` para inferir o fluxo. No modo módulo, sempre o

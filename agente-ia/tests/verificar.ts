@@ -57,6 +57,7 @@ import {
   verificarSemChamadasExternasNoModulo,
 } from "./verificar-modo-modulo";
 import { verificarMonitorDiff } from "./monitor-diff.test";
+import { verificarPonteManual } from "./ponte-manual.test";
 import { resumo } from "./util";
 
 // Node 21+ define `globalThis.navigator` apenas com getter; alguns testes de UI
@@ -156,6 +157,7 @@ await verificarSecaoArquivoNoModulo();
 await verificarSemChamadasExternasNoModulo();
 await verificarEstudioNoModulo();
 await verificarMonitorDiff();
+await verificarPonteManual();
 // Por último: monta o painel inteiro com globais trocadas (e o import do painel liga um, parado).
 await verificarPainelNoModulo();
 resumo();
