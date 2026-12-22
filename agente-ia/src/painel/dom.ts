@@ -193,6 +193,39 @@ const ICONES: Record<string, Forma[]> = {
   ],
   seta: [["path", { d: "m6 9 6 6 6-6" }]],
   balao: [["path", { d: "M20.5 11.8c0 4-3.8 7.2-8.5 7.2-1 0-1.9-.1-2.8-.4L4 20.5l1.4-4.1A6.8 6.8 0 0 1 3.5 11.8C3.5 7.9 7.3 4.7 12 4.7s8.5 3.2 8.5 7.1z" }]],
+  radar: [
+    ["circle", { cx: "12", cy: "12", r: "9" }],
+    ["circle", { cx: "12", cy: "12", r: "5" }],
+    ["path", { d: "M12 12l6.2-6.2" }],
+    ["circle", { cx: "12", cy: "12", r: "1.4", fill: "currentColor", stroke: "none" }],
+  ],
+  microfone: [
+    ["rect", { x: "9", y: "3", width: "6", height: "11", rx: "3" }],
+    ["path", { d: "M5.5 11.5a6.5 6.5 0 0 0 13 0" }],
+    ["path", { d: "M12 18v3.5" }],
+    ["path", { d: "M8.5 21.5h7" }],
+  ],
+  altoFalante: [
+    ["path", { d: "M11 5.5 6.5 9.2H3.5v5.6h3L11 18.5z" }],
+    ["path", { d: "M15.2 9.2a4.3 4.3 0 0 1 0 5.6" }],
+    ["path", { d: "M18.2 6.6a8 8 0 0 1 0 10.8" }],
+  ],
+  ponte: [
+    ["path", { d: "M3 16h18" }],
+    ["path", { d: "M5 16v-4a7 7 0 0 1 14 0v4" }],
+    ["path", { d: "M8 16v3" }],
+    ["path", { d: "M16 16v3" }],
+  ],
+  cadeado: [
+    ["rect", { x: "5", y: "11", width: "14", height: "9.5", rx: "2" }],
+    ["path", { d: "M8 11V7.8a4 4 0 0 1 8 0V11" }],
+  ],
+  atualizar: [
+    ["path", { d: "M20 11a8 8 0 0 0-14.6-4.5L3.5 8.5" }],
+    ["path", { d: "M3.5 4.2v4.3h4.3" }],
+    ["path", { d: "M4 13a8 8 0 0 0 14.6 4.5l1.9-2" }],
+    ["path", { d: "M20.5 19.8v-4.3h-4.3" }],
+  ],
 };
 
 export function icone(nome: keyof typeof ICONES, tamanho = 18): SVGSVGElement {

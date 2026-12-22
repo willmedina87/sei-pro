@@ -4,8 +4,11 @@
  * restrito, varredura contra prompt injection e zero tráfego de rede.
  */
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { DOMParser } from "linkedom";
 import { iaDisponivel } from "../src/estudio/campos";
-import type { AlertaMonitor, SnapshotProcesso } from "../src/monitor/tipos";
+import type { AlertaMonitor, ResumoVarredura, SnapshotProcesso } from "../src/monitor/tipos";
 import {
   extrairProtocolosCitados,
   SessaoPonteManual,
@@ -21,6 +24,13 @@ import {
 } from "../src/motor/provedor";
 import type { PedidoLLM } from "../src/motor/tipos";
 import { configPadrao, ehPonteManual } from "../src/painel/config";
+import { criarAbaMonitor, criarAbaPonte, criarBarraFronteira } from "../src/painel/monitor-ui";
+import {
+  AVISO_PRIVACIDADE_DITADO,
+  criarControleDitado,
+  criarControleTTS,
+  textoParaBriefingFalado,
+} from "../src/painel/voz";
 import { checar, secao } from "./util";
 
 function snap(p: Partial<SnapshotProcesso> & { protocolo: string }): SnapshotProcesso {
@@ -194,4 +204,165 @@ export async function verificarPonteManual(): Promise<void> {
   secao("ponte-manual: extrairProtocolosCitados");
   const citados = extrairProtocolosCitados("Ver 00012.000345/2025-11, CNPJ 11.222.333/2025-01, 50300.018905/2018-67 e novamente 00012.000345/2025-11.");
   checar("extrairProtocolosCitados deduplica e ignora CNPJ", citados.length === 2 && citados[0] === "00012.000345/2025-11" && citados[1] === "50300.018905/2018-67");
+
+  secao("voz: TTS local e STT opt-in");
+  checar("AVISO_PRIVACIDADE_DITADO alerta sobre Google/Microsoft e nao enviar sozinho", AVISO_PRIVACIDADE_DITADO.includes("Google") && AVISO_PRIVACIDADE_DITADO.includes("Microsoft") && AVISO_PRIVACIDADE_DITADO.includes("nunca envia"));
+
+  const falas: Array<{ text: string; lang: string }> = [];
+  let cancelouTts = 0;
+  class FakeUtterance {
+    lang = "";
+    rate = 1;
+    onend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(public text: string) {}
+  }
+  const tts = criarControleTTS({
+    speechSynthesis: {
+      speak: (u: unknown) => {
+        const ut = u as FakeUtterance;
+        falas.push({ text: ut.text, lang: ut.lang });
+      },
+      cancel: () => {
+        cancelouTts += 1;
+      },
+    },
+    SpeechSynthesisUtterance: FakeUtterance,
+  });
+  checar("TTS suportado com speechSynthesis mock", tts.suportado());
+  checar("TTS alternar inicia fala em pt-BR", tts.alternar("Resumo pronto") === true && falas.length === 1 && falas[0].lang === "pt-BR");
+  checar("TTS alternar novamente interrompe leitura", tts.alternar("Resumo pronto") === false && cancelouTts >= 2);
+
+  let instanciasStt = 0;
+  const sttRef: { atual: FakeRecognition | null } = { atual: null };
+  class FakeRecognition {
+    lang = "";
+    continuous = false;
+    interimResults = false;
+    onresult: ((ev: { results: ArrayLike<{ isFinal?: boolean; 0?: { transcript?: string } }> }) => void) | null = null;
+    onerror: ((ev: { error?: string }) => void) | null = null;
+    onend: (() => void) | null = null;
+    constructor() {
+      instanciasStt += 1;
+      sttRef.atual = this;
+    }
+    start(): void {
+      /* iniciado */
+    }
+    stop(): void {
+      /* parado */
+    }
+  }
+  const ditado = criarControleDitado({ SpeechRecognition: FakeRecognition });
+  checar("ditado comeca desligado (opt-in)", ditado.suportado() && !ditado.habilitado());
+  checar("ditado desligado recusa iniciar sem instanciar SpeechRecognition", ditado.iniciar(() => {}) === false && instanciasStt === 0);
+  ditado.definirHabilitado(true);
+  let transcrito = "";
+  let enviouSozinho = false;
+  checar("ditado habilitado inicia e transcreve sem auto-envio", ditado.iniciar((t) => { transcrito = t; }) === true && instanciasStt === 1);
+  sttRef.atual?.onresult?.({ results: [{ isFinal: true, 0: { transcript: "verificar caixa" } }] });
+  checar("transcricao entregue apenas ao callback", transcrito === "verificar caixa" && !enviouSozinho);
+  ditado.definirHabilitado(false);
+
+  const resumoFalado = textoParaBriefingFalado(
+    { escopo: "GAB", executadaEm: 1000, totalInspecionados: 5, sigilososBloqueados: 2, restritosDetectados: 1, novosAlertas: 1 },
+    [alertaSigiloso, alertaPublico],
+  );
+  checar("briefing falado inclui alerta publico e exclui detalhes de sigiloso", resumoFalado.includes("50300.000100/2026-55") && resumoFalado.includes("2 processos sigilosos bloqueados") && !resumoFalado.includes("ALERTA_SIGILOSO") && !resumoFalado.includes("50300.999997/2026-03"));
+
+  secao("monitor-ui: barra de fronteira, Monitor Local e Ponte Gemini Edu");
+  const docAnterior = (globalThis as { document?: Document }).document;
+  const doc = new DOMParser().parseFromString("<html><body></body></html>", "text/html") as unknown as Document;
+  (globalThis as { document?: Document }).document = doc;
+  try {
+    const barra = criarBarraFronteira({
+      modoPonteManual: true,
+      sigilososBloqueados: 2,
+      restritosOmitidos: 1,
+      mascaradosTotal: 4,
+      bytesEnviados: 0,
+    });
+    checar("barra de fronteira mostra 0 bytes, sigilosos, restritos e RAM", Boolean(
+      barra.elemento.textContent?.includes("0 bytes enviados") &&
+      barra.elemento.textContent?.includes("2 sigiloso(s) bloqueado(s)") &&
+      barra.elemento.textContent?.includes("1 restrito(s) omitido(s)") &&
+      barra.elemento.textContent?.includes("4 dado(s) mascarado(s) em RAM"),
+    ));
+
+    let verificou = 0;
+    const lidoRef: { ultimo: { id: string; lido: boolean } | null } = { ultimo: null };
+    let foiParaPonte = 0;
+    const monitorUI = criarAbaMonitor({
+      aoVerificar: async () => { verificou += 1; },
+      aoMarcarLido: async (id, lido) => { lidoRef.ultimo = { id, lido }; },
+      aoEnviarParaPonte: () => { foiParaPonte += 1; },
+      ttsSuportado: true,
+      aoOuvirBriefing: () => undefined,
+    });
+    const resumoMock: ResumoVarredura = {
+      escopo: "GAB",
+      executadaEm: 1700000000000,
+      totalInspecionados: 3,
+      sigilososBloqueados: 1,
+      restritosDetectados: 1,
+      novosAlertas: 1,
+    };
+    monitorUI.atualizar({ resumo: resumoMock, snapshots: [publico, restrito], alertas: [alertaPublico] });
+    checar("aba Monitor Local exibe banner 0 bytes e cartao Antes -> Depois", Boolean(
+      monitorUI.elemento.textContent?.includes("0 bytes enviados") &&
+      monitorUI.elemento.textContent?.includes("sem prazo") &&
+      monitorUI.elemento.textContent?.includes("2026-12-24"),
+    ));
+    (monitorUI.elemento.querySelector(".monitor-btn-verificar") as HTMLButtonElement | null)?.click();
+    (monitorUI.elemento.querySelector(".monitor-marcar-lido") as HTMLButtonElement | null)?.click();
+    (monitorUI.elemento.querySelector(".monitor-btn-ponte") as HTMLButtonElement | null)?.click();
+    checar("botoes da aba Monitor Local disparam callbacks", verificou === 1 && lidoRef.ultimo?.id === alertaPublico.id && lidoRef.ultimo?.lido === true && foiParaPonte === 1);
+
+    const sessaoUi = new SessaoPonteManual();
+    let copiado = "";
+    let protoAberto = "";
+    const ponteUI = criarAbaPonte({
+      sessao: sessaoUi,
+      obterDados: () => ({
+        snapshots: [publico, restrito],
+        alertas: [alertaPublico, alertaRestrito],
+        sigilososBloqueados: 1,
+        nomes: true,
+        cnpj: false,
+      }),
+      aoAbrirProcesso: (p) => { protoAberto = p; },
+      copiarTexto: async (txt) => { copiado = txt; return true; },
+    });
+    const pacoteUi = ponteUI.atualizarPacote();
+    const chk = ponteUI.elemento.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    checar("Ponte UI: opt-in de restritos comeca desmarcado e previa omite restrito", !chk.checked && pacoteUi.restritosOmitidos === 1 && !pacoteUi.textoSeguro.includes(restrito.protocolo));
+
+    (ponteUI.elemento.querySelector(".ponte-btn-copiar") as HTMLButtonElement | null)?.click();
+    await Promise.resolve();
+    checar("Ponte UI: Copiar pacote seguro copia texto anonimizado", copiado === pacoteUi.textoSeguro && !copiado.includes("123.456.789-01"));
+
+    const tokCpfUi = pacoteUi.textoSeguro.match(/\[CPF_\d+\]/)?.[0] ?? "";
+    const txtArea = ponteUI.elemento.querySelector(".ponte-resposta-entrada") as HTMLTextAreaElement;
+    txtArea.value = `Revisar ${publico.protocolo} de CPF ${tokCpfUi}.`;
+    (ponteUI.elemento.querySelector(".ponte-btn-reidratar") as HTMLButtonElement | null)?.click();
+    const saida = ponteUI.elemento.querySelector(".ponte-saida-reidratada") as HTMLElement;
+    const chip = ponteUI.elemento.querySelector(".ponte-chip-protocolo") as HTMLButtonElement | null;
+    chip?.click();
+    checar("Ponte UI: Reidratar restaura CPF em RAM e gera chip clicavel de protocolo", Boolean(saida.textContent?.includes("123.456.789-01") && protoAberto === publico.protocolo));
+
+    (ponteUI.elemento.querySelector(".ponte-btn-limpar") as HTMLButtonElement | null)?.click();
+    checar("Ponte UI: Limpar mapa apaga RAM e oculta saida", Object.keys(sessaoUi.contagem()).length === 0 && saida.hidden);
+  } finally {
+    (globalThis as { document?: Document }).document = docAnterior;
+  }
+
+  secao("invariantes estaticos: zero innerHTML e CSS sem cores literais nem :has()");
+  const raizAgente = resolve(process.cwd());
+  for (const rel of ["src/motor/ponte-manual.ts", "src/painel/monitor-ui.ts", "src/painel/voz.ts"]) {
+    const src = readFileSync(resolve(raizAgente, rel), "utf8");
+    checar(`${rel} sem innerHTML`, !/\binnerHTML\b/.test(src));
+  }
+  const css = readFileSync(resolve(raizAgente, "estatico/agente.css"), "utf8");
+  const aposRoot = css.slice(css.indexOf("/* ------------------------------------------------------------------ abas"));
+  checar("CSS novo sem :has() nem cores literais hex/rgb", !/:has\(/.test(aposRoot) && !/#[0-9a-fA-F]{3,8}\b/.test(aposRoot) && !/\brgba?\(/.test(aposRoot));
 }
