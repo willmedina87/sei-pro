@@ -1,8 +1,8 @@
 # Política de Privacidade — SEI Pro ![SEI Pro](/img/icon-32.png)
 
-**Versão:** 3.8  
-**Data de Vigência:** 9 de dezembro de 2026  
-**Última Atualização:** 9 de dezembro de 2026
+**Versão:** 3.9  
+**Data de Vigência:** 22 de dezembro de 2026  
+**Última Atualização:** 22 de dezembro de 2026
 
 ---
 
@@ -82,7 +82,7 @@ O SEI Pro guarda configurações e dados de trabalho **no dispositivo do usuári
 
 - **Local Storage e Session Storage:** preferências e dados temporários de uso nas páginas do SEI;
 - **Storage API do navegador (`storage.local`, `storage.sync` e `storage.session`):** configurações da extensão. O `storage.sync` é sincronizado entre os dispositivos do usuário pela conta do navegador (Google, Microsoft ou Mozilla), se a sincronização estiver ativada;
-- **IndexedDB:** dados estruturados, como o histórico de processos visitados, as conversas do Agente de IA e as cópias automáticas diárias (as 14 mais recentes) dos Processos Monitorados, dos Projetos e das Demandas, que o usuário pode restaurar;
+- **IndexedDB:** dados estruturados, como o histórico de processos visitados, as conversas do Agente de IA, os snapshots e alertas do **Monitor Local** do Agente de IA (banco `agenteIA_monitor`, nunca armazenando processos sigilosos) e as cópias automáticas diárias (as 14 mais recentes) dos Processos Monitorados, dos Projetos e das Demandas, que o usuário pode restaurar;
 - **Textos Padrão do SEI (opcional, para compartilhar com a unidade):** os Processos Monitorados, os Projetos e as Demandas podem guardar a lista **da unidade** em Textos Padrão do próprio SEI, para que os colegas que usam a extensão vejam os mesmos dados. Esse caso tem regras próprias e está descrito na seção 3.5;
 - **Arquivo escolhido pelo usuário (opcional):** os mesmos módulos podem gravar uma cópia num arquivo do computador, na pasta que o usuário escolher (seção 3.5). O Agente de IA também pode manter um backup completo num arquivo assim (seção 3.6).
 
@@ -118,7 +118,8 @@ Esses dados trafegam pela infraestrutura do fabricante do navegador, nunca por s
 | Endereço e chave do servidor de Atividades (seção 4.3) | Importar projetos do servidor do órgão | Navegador; sincronizados pela conta do navegador, se ativado |
 | Chave de API do serviço de IA | Usar o Agente de IA | Somente neste navegador (não é sincronizada); vai ao arquivo de backup do agente só se o usuário marcar a opção (seção 3.6) |
 | Conversas do Agente de IA | Reler conversas anteriores | Navegador, com prazo de guarda escolhido pelo usuário (7, 30 ou 90 dias, ou sem limite); o recurso pode ser desligado; arquivo de backup opcional (seção 3.6) |
-| Tabela de pseudônimos do Agente de IA | Restaurar os dados reais nas respostas | Memória temporária; apagada ao fechar o navegador |
+| Tabela de pseudônimos do Agente de IA (conversa e Ponte Gemini Edu) | Restaurar os dados reais nas respostas sem enviá-los ao modelo | Memória temporária (RAM); apagada ao limpar o mapa ou fechar o navegador |
+| Snapshots e alertas do Monitor Local do Agente de IA | Comparar mudanças na caixa de processos (novos andamentos, documentos, atribuições, prazos e processos parados) sem enviar dados à rede | Somente neste navegador (IndexedDB `agenteIA_monitor`, nunca sincronizado); processos sigilosos nunca são armazenados |
 | Conectores (MCP): endereço, situação e permissões | Usar ferramentas externas no Agente de IA | Navegador; sincronizados pela conta do navegador, se ativado |
 | Token de autenticação dos conectores | Acessar o serviço indicado pelo usuário | Somente neste navegador (não é sincronizado); vai ao arquivo de backup do agente só se o usuário marcar a opção (seção 3.6) |
 | Backup do Agente de IA (configuração, conversas, memória, instruções, skills, regras, rotinas, conectores e fluxos) | Levar o agente a outro computador | Arquivo `.json` escolhido pelo usuário; opcional (seção 3.6) |
@@ -177,13 +178,14 @@ O Agente de IA pode guardar uma cópia completa de si mesmo num arquivo `.json` 
 
 ### 4.2. Agente de IA
 
-- **Quando funciona:** só depois que o usuário abre o painel do agente e cadastra uma **chave de API própria**. Sem chave, nenhuma conversa é enviada. O usuário também pode cadastrar **rotinas**: pedidos que ele escreve uma vez e manda repetir em um horário. Nesse caso o envio acontece sem ele digitar na hora, mas sempre a partir do pedido que ele próprio cadastrou, com o agente aberto no seu navegador e usando a sua sessão do SEI. Uma rotina só altera o SEI se o usuário tiver autorizado essa rotina, ferramenta por ferramenta; exclusão, cancelamento e assinatura nunca são feitos por rotina.
+- **Quando funciona:** só depois que o usuário abre o painel do agente e cadastra uma **chave de API própria**, ou escolhe o modo **Sem chave de API — Ponte Gemini Edu**. Sem chave cadastrada, nenhuma conversa ou dado do SEI é enviado automaticamente pela rede. No modo **Ponte Gemini Edu**, o **Monitor Local** compara a caixa do SEI integralmente no navegador (0 bytes enviados) e a aba **Ponte** gera um pacote anonimizado (com bloqueio rígido de processos sigilosos, omissão padrão de restritos e varredura contra injeção de comandos) para o usuário copiar e colar manualmente na IA institucional; a resposta colada de volta é reidratada apenas em memória RAM. O usuário também pode cadastrar **rotinas**: pedidos que ele escreve uma vez e manda repetir em um horário. Nesse caso o envio acontece sem ele digitar na hora, mas sempre a partir do pedido que ele próprio cadastrou, com o agente aberto no seu navegador e usando a sua sessão do SEI. Uma rotina só altera o SEI se o usuário tiver autorizado essa rotina, ferramenta por ferramenta; exclusão, cancelamento e assinatura nunca são feitos por rotina.
 - **Destinatário:** o serviço de IA escolhido pelo usuário:
   - OpenRouter (pré-selecionado);
   - OpenAI;
   - Google Gemini;
   - Anthropic;
-  - outro endereço compatível informado pelo usuário, que pode ser um servidor do próprio órgão.
+  - outro endereço compatível informado pelo usuário, que pode ser um servidor do próprio órgão;
+  - **Sem chave de API — Ponte Gemini Edu:** nenhum destinatário automático de rede (a transferência ocorre apenas quando o próprio usuário copia e cola o pacote anonimizado na IA institucional de sua escolha).
 - **O que é enviado:**
   - o pedido digitado e os arquivos que o usuário anexar à conversa. Um **PDF anexado é lido no próprio computador** — com reconhecimento de texto (OCR) local nas páginas digitalizadas — e **só o texto extraído** é enviado; o arquivo em si não sai do navegador. Uma figura de documento só sai como imagem nas condições do item "imagens de documentos" abaixo;
   - o contexto da tela: sigla da unidade; número, tipo e nível de acesso do processo aberto; número e título do documento em visualização;
@@ -242,7 +244,7 @@ O Agente de IA pode guardar uma cópia completa de si mesmo num arquivo `.json` 
 | **Importar Google Docs ou Planilhas** | Ao importar um documento publicado | Google (`docs.google.com`) | O pedido do documento cujo link o usuário informou. Nada do SEI é enviado |
 | **Exportar para Google Docs** (opção desligada por padrão) | Ao clicar no botão, na visualização de um documento | Área de transferência do computador e Google Docs (`docs.new`), na conta Google em que o usuário estiver conectado | O documento visualizado, com formatação e imagens, é copiado para a área de transferência e o SEI Pro abre um documento novo no Google Docs para o usuário colar. Não é oferecido em documento sigiloso; em documento restrito, pede confirmação antes |
 | **Mapa dos Monitorados** | Ao abrir o mapa ou pesquisar um endereço | OpenStreetMap (`tile.openstreetmap.org`, `nominatim.openstreetmap.org`) | A área exibida no mapa e o endereço digitado. Dados do processo não são enviados, e a localização do dispositivo não é solicitada |
-| **Ditado por voz** | Ao ditar texto no editor | Serviço de reconhecimento de voz do navegador (Google no Chrome, Microsoft no Edge) | O áudio ditado, para transcrição. O SEI Pro não recebe nem guarda o áudio |
+| **Ditado por voz** (desligado por padrão no Agente de IA) | Ao ditar texto no editor ou quando o usuário habilita explicitamente o ditado nas configurações de privacidade do Agente de IA | Serviço de reconhecimento de voz do navegador (Google no Chrome, Microsoft no Edge) | O áudio ditado, apenas para transcrição no campo de texto (nunca envia comandos automaticamente). O SEI Pro não recebe nem guarda o áudio. A leitura em voz alta (TTS) do Monitor Local usa apenas o sintetizador local do navegador (`speechSynthesis`) e nunca inclui processos sigilosos |
 | **Estúdio de Fluxo** | Ao importar coleções de fluxos ou usar "Aprender de processo modelo" | GitHub e o serviço de IA configurado no Agente | O endereço da coleção. No aprendizado: títulos de documentos, unidades e descrições de andamentos do processo modelo |
 | **Aviso de novidades** | Ao instalar ou atualizar a extensão | Site do SEI Pro (`seipro.app`) | Abre uma aba com a página de novidades, como uma visita comum ao site |
 
@@ -252,7 +254,7 @@ Políticas aplicáveis: [CodeCogs (termos de uso)](https://www.codecogs.com/term
 
 A extensão **ainda não oferece configuração centralizada** por política de grupo. Os órgãos têm dois caminhos para controlar o uso:
 
-- **Orientar os usuários:** as funções opcionais podem ser desligadas nas opções da extensão ou simplesmente não usadas. O Agente de IA não funciona sem uma chave cadastrada pelo próprio usuário.
+- **Orientar os usuários:** as funções opcionais podem ser desligadas nas opções da extensão ou simplesmente não usadas. O Agente de IA não envia dados automaticamente sem uma chave cadastrada pelo próprio usuário (o modo **Sem chave — Ponte Gemini Edu** opera 100% localmente, sem chamadas de rede a APIs externas).
 - **Bloquear na rede:** para ter uma garantia técnica independente da configuração de cada usuário, basta bloquear no proxy ou no firewall os destinos que o órgão não quiser permitir. Os principais são:
   - `openrouter.ai`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.anthropic.com` (Agente de IA);
   - `olinda.bcb.gov.br`, `economia.awesomeapi.com.br` (cotação do dólar);
@@ -394,6 +396,7 @@ As alterações relevantes são comunicadas:
 
 | Versão | Data | Principais alterações |
 |---|---|---|
+| 3.9 | 22/12/2026 | Agente de IA: novo **Monitor Local** (snapshots e alertas guardados apenas no IndexedDB local `agenteIA_monitor`, sem processos sigilosos e com 0 bytes enviados) e modo **Sem chave de API — Ponte Gemini Edu** (pacote anonimizado manual com reidratação estritamente em RAM, bloqueio rígido de sigilosos e opt-in para restritos); ditado por voz opcional (opt-in, desligado por padrão) e leitura em voz alta local (TTS) no painel (seções 3.1, 3.2, 4.2, 4.4 e 4.5) |
 | 3.8 | 09/12/2026 | Retirada dos módulos Atividades, Projetos antigo e Prescrições: a seção 4.3 passa a tratar só da importação de projetos do servidor do órgão, feita por clique |
 | 3.7 | 18/11/2026 | Agente de IA: imagens de figuras dos documentos podem ser enviadas ao serviço de IA, só depois de o usuário ver a miniatura e permitir; nunca de documento sigiloso, por rotina ou pelo agente auxiliar; a imagem não passa pela anonimização e não fica guardada na conversa (seção 4.2) |
 | 3.6 | 25/10/2026 | A API de legislação passa a rodar em servidor do projeto no Brasil (Hostinger), no lugar do Railway (Estados Unidos); a seção 2.3 descreve o registro técnico mínimo que restou, sem endereço IP, sem identificação do navegador e sem os termos pesquisados |

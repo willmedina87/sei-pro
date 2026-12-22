@@ -31,7 +31,21 @@ import { ContadorDeUso, modeloDeVisao, modelosCurtos } from "./uso";
 import { sugestoesPara } from "./sugestoes";
 import { inversaDe, motivoSemDesfazer, type AcaoFeita, type ResultadoDeEscrita } from "./desfazer";
 import { avaliarRegras, guardarRegras, listarRegras, recadoDoBloqueio, REGRAS_SUGERIDAS, type Regra } from "./regras";
-import { aplicarModoModulo, CHAVE_CONFIG, configPadrao } from "./config";
+import { aplicarModoModulo, CHAVE_CONFIG, configPadrao, ehPonteManual } from "./config";
+import { SessaoPonteManual, type PacotePonteManual } from "../motor/ponte-manual";
+import { calcularDiffMonitor } from "../monitor/diff";
+import { criarStorePadrao, type ArmazemMonitor } from "../monitor/store";
+import type { AlertaMonitor, ItemCaixaBruto, ResumoVarredura, SnapshotProcesso } from "../monitor/tipos";
+import {
+  criarAbaMonitor,
+  criarAbaPonte,
+  criarBarraFronteira,
+  type AbaPainel,
+  type ControladorAbaMonitor,
+  type ControladorAbaPonte,
+  type ControladorBarraFronteira,
+} from "./monitor-ui";
+import { AVISO_PRIVACIDADE_DITADO, criarControleDitado, criarControleTTS, textoParaBriefingFalado } from "./voz";
 import { LINHA_DO_ORGAO, MSG_SEM_IA_NO_ORGAO, semIaNoOrgao } from "./modulo";
 import { cabeMaisUma, gastoDeHoje, somarGastoDoDia, type Limites } from "./gasto";
 import { anotar, blocoDeMemoria, guardarMemoria, listarMemoria, MAX_TEXTO, type Lembranca } from "./memoria";
@@ -126,6 +140,8 @@ export interface Config {
   memoria: boolean;
   /** Modelo das tarefas auxiliares (vazio = o mesmo da conversa). */
   modeloAuxiliar: string;
+  /** Ditado por voz do navegador (opt-in; desligado por padrão). */
+  ditadoVoz?: boolean;
 }
 
 type Item =
@@ -218,6 +234,23 @@ class App {
   private config: Config = configPadrao();
   private privacidade = new Pseudonimos();
   private motor: Motor | null = null;
+  private readonly armazemMonitor: ArmazemMonitor = criarStorePadrao();
+  private readonly sessaoPonte = new SessaoPonteManual();
+  private readonly tts = criarControleTTS();
+  private readonly ditado = criarControleDitado();
+  private monitorSnapshots: SnapshotProcesso[] = [];
+  private monitorAlertas: AlertaMonitor[] = [];
+  private monitorResumo: ResumoVarredura | null = null;
+  private monitorExecutando = false;
+  private monitorErro: string | null = null;
+  private pacotePonteAtual: PacotePonteManual | null = null;
+  private elAbas: HTMLElement | null = null;
+  private elBadgeMonitor: HTMLElement | null = null;
+  private elRodape: HTMLElement | null = null;
+  private elBtnDitado: HTMLButtonElement | null = null;
+  private barraFronteira: ControladorBarraFronteira | null = null;
+  private abaMonitorUI: ControladorAbaMonitor | null = null;
+  private abaPonteUI: ControladorAbaPonte | null = null;
   private transcricao: Item[] = [];
   /** Gasto da conversa, somado de todos os motores que trabalharam nela (ver `uso.ts`). */
   private contador = new ContadorDeUso();
@@ -369,9 +402,9 @@ class App {
     return this.modulo ? null : el;
   }
 
-  /** Há IA para conversar: na extensão, a chave do usuário; no módulo, a do órgão (salvo se ele não tiver). */
+  /** Há IA para conversar: na extensão, a chave do usuário ou modo Ponte manual; no módulo, a do órgão (salvo se ele não tiver). */
   private temIA(): boolean {
-    return this.modulo ? !this.orgao.semIA : Boolean(this.config.chave);
+    return this.modulo ? !this.orgao.semIA : Boolean(this.config.chave) || ehPonteManual(this.config);
   }
 
   /**
@@ -583,8 +616,8 @@ class App {
       this.ultimoFoco = Date.now();
       void this.sincronizarArquivo();
     });
-    // No módulo não há chave a pedir: a IA é a do órgão.
-    if (!this.modulo && !this.config.chave) this.abrirConfig(true);
+    // No módulo (IA do órgão) ou na Ponte Gemini Edu não há chave a pedir.
+    if (!this.modulo && !this.config.chave && !ehPonteManual(this.config)) this.abrirConfig(true);
   }
 
   // ------------------------------------------------------------- tela
@@ -690,6 +723,100 @@ class App {
       else void this.enviar(this.elEntrada.value);
     });
 
+    this.ditado.definirHabilitado(Boolean(this.config.ditadoVoz));
+    const elBtnDitado = h(
+      "button",
+      {
+        class: "icone btn-ditado",
+        title: this.config.ditadoVoz ? "Ditado por voz (transcreve sem enviar)" : "Ditado por voz (desligado \u2014 ative em Configura\u00E7\u00E3o \u2192 Privacidade)",
+        "aria-label": "Ditado por voz",
+        onclick: () => {
+          if (!this.config.ditadoVoz) {
+            this.adicionar({
+              tipo: "aviso",
+              texto: `Ditado por voz desligado por padr\u00E3o. Para habilitar, abra Configura\u00E7\u00E3o \u2192 O que o agente pode \u2192 Privacidade. ${AVISO_PRIVACIDADE_DITADO}`,
+            });
+            return;
+          }
+          const baseTexto = this.elEntrada.value.trim();
+          this.ditado.alternar(
+            (transcrito) => {
+              this.elEntrada.value = baseTexto ? `${baseTexto} ${transcrito}` : transcrito;
+              this.elEntrada.style.height = "auto";
+              this.elEntrada.style.height = `${Math.min(this.elEntrada.scrollHeight, 180)}px`;
+              this.estadoEnvio();
+            },
+            (ouvindo, erro) => {
+              elBtnDitado.classList.toggle("ativo", ouvindo);
+              elBtnDitado.setAttribute("aria-pressed", String(ouvindo));
+              if (erro) this.adicionar({ tipo: "aviso", texto: erro });
+            },
+          );
+        },
+      },
+      icone("microfone"),
+    );
+    this.elBtnDitado = elBtnDitado;
+
+    this.elBadgeMonitor = h("span", { class: "aba-badge", hidden: true }, "0");
+    const btnAbaChat = h("button", { class: "aba-btn ativa", role: "tab", "aria-selected": "true", "data-aba": "chat", onclick: () => this.selecionarAba("chat") }, icone("balao", 14), "Chat");
+    const btnAbaMonitor = h("button", { class: "aba-btn", role: "tab", "aria-selected": "false", "data-aba": "monitor", onclick: () => this.selecionarAba("monitor") }, icone("radar", 14), "Monitor Local", this.elBadgeMonitor);
+    const btnAbaPonte = h("button", { class: "aba-btn", role: "tab", "aria-selected": "false", "data-aba": "ponte", onclick: () => this.selecionarAba("ponte") }, icone("ponte", 14), "Ponte Gemini Edu");
+    this.elAbas = h("nav", { class: "abas-painel", role: "tablist", "aria-label": "Modos do painel" }, btnAbaChat, btnAbaMonitor, btnAbaPonte);
+
+    this.barraFronteira = criarBarraFronteira({
+      modoPonteManual: ehPonteManual(this.config),
+      sigilososBloqueados: 0,
+      restritosOmitidos: 0,
+      mascaradosTotal: 0,
+      bytesEnviados: 0,
+    });
+
+    this.abaMonitorUI = criarAbaMonitor({
+      aoVerificar: () => this.executarVarreduraMonitor(),
+      aoMarcarLido: (id, lido) => this.marcarAlertaMonitorLido(id, lido),
+      aoAbrirProcesso: (proto) => void this.navegarParaProcesso(proto),
+      aoEnviarParaPonte: () => this.selecionarAba("ponte"),
+      aoOuvirBriefing: () => {
+        const texto = textoParaBriefingFalado(this.monitorResumo, this.monitorAlertas);
+        this.tts.alternar(texto, () => this.redesenharMonitor());
+        this.redesenharMonitor();
+      },
+      ttsSuportado: this.tts.suportado(),
+    });
+    this.abaMonitorUI.elemento.hidden = true;
+
+    this.abaPonteUI = criarAbaPonte({
+      sessao: this.sessaoPonte,
+      obterDados: () => ({
+        snapshots: this.monitorSnapshots,
+        alertas: this.monitorAlertas,
+        sigilososBloqueados: this.monitorResumo?.sigilososBloqueados ?? 0,
+        nomes: this.config.nomes,
+        cnpj: this.config.cnpj,
+      }),
+      aoAbrirProcesso: (proto) => void this.navegarParaProcesso(proto),
+      aoMudarEstado: (pacote) => {
+        this.pacotePonteAtual = pacote;
+        this.atualizarFronteira();
+      },
+    });
+    this.abaPonteUI.elemento.hidden = true;
+
+    this.elRodape = h(
+      "div",
+      { class: "rodape" },
+      this.elMenu,
+      this.elAnexo,
+      h(
+        "div",
+        { class: "caixa" },
+        this.elEntrada,
+        h("div", { class: "caixa-acoes" }, anexar, arquivo, sugerir, elBtnDitado, h("span", { class: "espaco" }, "Enter envia"), this.elEnviar),
+      ),
+      h("div", { class: "aviso-ia", title: RESPONSABILIDADE }, "A IA pode errar: confira as respostas antes de usar."),
+    );
+
     this.raiz.replaceChildren(
       h(
         "header",
@@ -707,25 +834,18 @@ class App {
         this.elAba,
         h("span", { class: "selo-privacidade", title: PRIVACIDADE }, icone("escudo", 13), "protegido"),
       ),
+      this.elAbas,
+      this.barraFronteira.elemento,
       this.elTarefas,
       this.elFluxo,
       this.elConversa,
-      h(
-        "div",
-        { class: "rodape" },
-        this.elMenu,
-        this.elAnexo,
-        h(
-          "div",
-          { class: "caixa" },
-          this.elEntrada,
-          h("div", { class: "caixa-acoes" }, anexar, arquivo, sugerir, h("span", { class: "espaco" }, "Enter envia"), this.elEnviar),
-        ),
-        h("div", { class: "aviso-ia", title: RESPONSABILIDADE }, "A IA pode errar: confira as respostas antes de usar."),
-      ),
+      this.abaMonitorUI.elemento,
+      this.abaPonteUI.elemento,
+      this.elRodape,
     );
     await this.restaurarSessao();
     this.atualizarAba();
+    void this.carregarMonitorSalvo();
     // Rotinas dependem do `chrome.alarms` do background: no modo módulo, desligadas.
     if (!this.modulo) {
       void this.rodarRotinas();
@@ -744,7 +864,181 @@ class App {
       }
     }
     this.redesenhar();
+    this.atualizarFronteira();
     this.elEntrada.focus();
+  }
+
+  private selecionarAba(aba: AbaPainel): void {
+    const botoes = this.elAbas?.querySelectorAll<HTMLButtonElement>("button[data-aba]") ?? [];
+    for (const b of botoes) {
+      const ativa = b.dataset.aba === aba;
+      b.classList.toggle("ativa", ativa);
+      b.setAttribute("aria-selected", String(ativa));
+    }
+    const emChat = aba === "chat";
+    this.elTarefas.hidden = !emChat || !this.tarefas.length;
+    if (!emChat) this.elFluxo.hidden = true;
+    this.elConversa.hidden = !emChat;
+    if (this.elRodape) this.elRodape.hidden = !emChat;
+    if (this.abaMonitorUI) this.abaMonitorUI.elemento.hidden = aba !== "monitor";
+    if (this.abaPonteUI) this.abaPonteUI.elemento.hidden = aba !== "ponte";
+    if (aba === "monitor") this.redesenharMonitor();
+    if (aba === "ponte") this.abaPonteUI?.atualizarPacote();
+  }
+
+  private escopoMonitor(): string {
+    return (this.tela?.unidade || "padrao").trim() || "padrao";
+  }
+
+  private redesenharMonitor(): void {
+    this.abaMonitorUI?.atualizar({
+      resumo: this.monitorResumo,
+      snapshots: this.monitorSnapshots,
+      alertas: this.monitorAlertas,
+      executando: this.monitorExecutando,
+      falando: this.tts.falando,
+      erro: this.monitorErro,
+    });
+    this.atualizarFronteira();
+  }
+
+  private atualizarFronteira(): void {
+    const naoLidos = this.monitorAlertas.filter((a) => !a.lido).length;
+    if (this.elBadgeMonitor) {
+      this.elBadgeMonitor.hidden = naoLidos === 0;
+      this.elBadgeMonitor.textContent = String(naoLidos);
+    }
+    const contagemRam = this.sessaoPonte.contagem();
+    const mascaradosTotal = Object.values(contagemRam).reduce((acc, n) => acc + (n ?? 0), 0);
+    this.barraFronteira?.atualizar({
+      modoPonteManual: ehPonteManual(this.config),
+      sigilososBloqueados: this.pacotePonteAtual?.sigilososBloqueados ?? this.monitorResumo?.sigilososBloqueados ?? 0,
+      restritosOmitidos: this.pacotePonteAtual?.restritosOmitidos ?? 0,
+      mascaradosTotal,
+      bytesEnviados: 0,
+    });
+  }
+
+  private async carregarMonitorSalvo(): Promise<void> {
+    const escopo = this.escopoMonitor();
+    try {
+      const [snaps, alertas, resumo] = await Promise.all([
+        this.armazemMonitor.lerSnapshots(escopo),
+        this.armazemMonitor.lerAlertas(escopo),
+        this.armazemMonitor.lerResumo(escopo),
+      ]);
+      this.monitorSnapshots = snaps;
+      this.monitorAlertas = alertas;
+      this.monitorResumo = resumo;
+      this.redesenharMonitor();
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }
+
+  private async executarVarreduraMonitor(): Promise<void> {
+    if (this.monitorExecutando) return;
+    this.monitorExecutando = true;
+    this.monitorErro = null;
+    this.redesenharMonitor();
+    try {
+      const escopo = this.escopoMonitor();
+      const resposta = (await this.ponte.executar("caixa.listar", { limite: 2000 })) as {
+        processos?: ItemCaixaBruto[];
+      };
+      const brutos = Array.isArray(resposta?.processos) ? resposta.processos : [];
+      const anteriores = await this.armazemMonitor.lerSnapshots(escopo);
+      const alertasAnteriores = await this.armazemMonitor.lerAlertas(escopo);
+      const diff = calcularDiffMonitor(escopo, anteriores, brutos, escopo, alertasAnteriores);
+      await this.armazemMonitor.salvarSnapshots(escopo, diff.snapshots);
+      await this.armazemMonitor.salvarAlertas(escopo, diff.alertas);
+      await this.armazemMonitor.salvarResumo(diff.resumo);
+      this.monitorSnapshots = diff.snapshots;
+      this.monitorAlertas = diff.alertas;
+      this.monitorResumo = diff.resumo;
+    } catch (e) {
+      this.monitorErro = e instanceof Error ? e.message : "N\u00E3o foi poss\u00EDvel ler a caixa do SEI. Abra a tela de Controle de Processos.";
+    } finally {
+      this.monitorExecutando = false;
+      this.redesenharMonitor();
+    }
+  }
+
+  private async marcarAlertaMonitorLido(id: string, lido: boolean): Promise<void> {
+    const escopo = this.escopoMonitor();
+    await this.armazemMonitor.marcarAlertaLido(escopo, id, lido).catch(() => undefined);
+    this.monitorAlertas = this.monitorAlertas.map((a) => (a.id === id ? { ...a, lido } : a));
+    this.redesenharMonitor();
+  }
+
+  private async navegarParaProcesso(protocolo: string): Promise<void> {
+    // Copia o protocolo para a área de transferência e orienta no chat sem alterar o SEI.
+    try {
+      await navigator.clipboard?.writeText(protocolo);
+      this.adicionar({ tipo: "aviso", texto: `Protocolo ${protocolo} copiado para abrir no SEI.` });
+    } catch {
+      this.adicionar({ tipo: "aviso", texto: `Protocolo citado: ${protocolo}.` });
+    }
+  }
+
+  private async ativarPonteManual(dlg?: HTMLDialogElement): Promise<void> {
+    await this.aplicarConfig({
+      ...this.config,
+      servico: "ponte_manual",
+      url: "",
+      chave: "",
+      modelo: SERVICOS.ponte_manual.modeloPadrao ?? "gemini-edu-manual",
+    });
+    dlg?.close();
+    this.selecionarAba("monitor");
+  }
+
+  private async processarComandoLocalPonte(texto: string): Promise<void> {
+    this.adicionar({ tipo: "usuario", texto });
+    const norm = texto.normalize("NFD").replace(/[\u0300-\u036F]/g, "").toLowerCase();
+    if (/\b(verificar|monitorar|atualizar|varrer|varredura|caixa)\b/.test(norm)) {
+      await this.executarVarreduraMonitor();
+      if (this.monitorErro) {
+        this.adicionar({ tipo: "aviso", texto: this.monitorErro });
+        return;
+      }
+      const abertos = this.monitorAlertas.filter((a) => !a.lido).length;
+      const r = this.monitorResumo;
+      this.adicionar({
+        tipo: "agente",
+        texto: `**Monitor Local conclu\u00EDdo (0 bytes enviados).**\n- Processos monitorados: ${this.monitorSnapshots.length}\n- Novos alertas nesta varredura: ${r?.novosAlertas ?? 0} (${abertos} pendente(s))\n- Sigilosos bloqueados: ${r?.sigilososBloqueados ?? 0}\n\nAbra a aba **Monitor Local** para revisar as mudan\u00E7as ou **Ponte Gemini Edu** para montar o pacote anonimizado.`,
+      });
+      return;
+    }
+    if (/\b(ponte|gemini|pacote|anonimizar|copiar)\b/.test(norm)) {
+      this.selecionarAba("ponte");
+      const p = this.abaPonteUI?.obterPacoteAtual();
+      this.adicionar({
+        tipo: "agente",
+        texto: `Aba **Ponte Gemini Edu** aberta com ${p?.incluidos ?? 0} processo(s) inclu\u00EDdo(s) e ${p?.sigilososBloqueados ?? 0} sigiloso(s) bloqueado(s). Revise a pr\u00E9via e clique em **Copiar pacote seguro**.`,
+      });
+      return;
+    }
+    if (/\b(resumo|alerta|alertas|prazo|prazos|parado|parados|status)\b/.test(norm)) {
+      const abertos = this.monitorAlertas.filter((a) => !a.lido);
+      if (!abertos.length) {
+        this.adicionar({
+          tipo: "agente",
+          texto: `Nenhum alerta pendente no Monitor Local (${this.monitorSnapshots.length} processo(s) monitorado(s)). Digite **verificar** para rodar uma nova varredura local.`,
+        });
+        return;
+      }
+      const linhas = abertos.slice(0, 8).map((a) => `- **${a.protocolo}** (${a.severidade}): ${a.titulo} (\`${a.antes || "-"} -> ${a.depois || "-"}\`)`);
+      this.adicionar({
+        tipo: "agente",
+        texto: `**Resumo local (${abertos.length} alerta(s) pendente(s), 0 bytes enviados):**\n${linhas.join("\n")}`,
+      });
+      return;
+    }
+    this.adicionar({
+      tipo: "agente",
+      texto: "**Modo Sem Chave (Monitor Local + Ponte Gemini Edu)** ativo \u2014 nada sai do navegador automaticamente.\n\nComandos locais dispon\u00EDveis aqui:\n- `verificar` \u2014 varre a caixa do SEI localmente e calcula diferen\u00E7as (`Antes -> Depois`)\n- `resumo` \u2014 lista alertas, prazos cr\u00EDticos e processos parados\n- `ponte` \u2014 abre a aba **Ponte Gemini Edu** com o pacote anonimizado pronto para copiar\n\nQualquer altera\u00E7\u00E3o no SEI continua dependendo de confirma\u00E7\u00E3o manual.",
+    });
   }
 
   /**
@@ -955,8 +1249,8 @@ class App {
 
   /** Busca a cotação do dia (uma vez por sessão, com cache de 6 h no storage). */
   private async atualizarCambio(): Promise<void> {
-    // No módulo não há gasto em reais: nada de cotação.
-    if (!this.config.reais || this.modulo) {
+    // No módulo ou na Ponte Gemini Edu não há gasto em reais: zero rede externa.
+    if (!this.config.reais || this.modulo || ehPonteManual(this.config)) {
       this.cambio = null;
       this.mostrarUso();
       return;
@@ -1211,6 +1505,7 @@ class App {
     void gastoDeHoje().then((v) => (gastoHoje.textContent = v > 0 ? `Hoje foram gastos ${v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} at\u00E9 agora.` : "Nada gasto hoje ainda."));
     const nomes = h("input", { type: "checkbox", class: "switch", ...(this.config.nomes ? { checked: true } : {}) });
     const cnpj = h("input", { type: "checkbox", class: "switch", ...(this.config.cnpj ? { checked: true } : {}) });
+    const ditadoVoz = h("input", { type: "checkbox", class: "switch", ...(this.config.ditadoVoz ? { checked: true } : {}) });
     const guardar = h("input", { type: "checkbox", class: "switch", ...(this.config.guardar ? { checked: true } : {}) });
     const emReais = h("input", { type: "checkbox", class: "switch", ...(this.config.reais ? { checked: true } : {}) });
     const limiteConversa = h("input", { type: "number", min: "0", step: "1", placeholder: "sem limite", ...(this.config.limites.conversa ? { value: String(this.config.limites.conversa) } : {}), "aria-label": "Limite por conversa" });
@@ -1280,6 +1575,13 @@ class App {
 
     const carregarModelos = async (gesto: boolean): Promise<void> => {
       const svc = servico.value as Servico;
+      if (svc === "ponte_manual") {
+        modelo.replaceChildren(h("option", { value: SERVICOS.ponte_manual.modeloPadrao ?? "gemini-edu-manual", selected: true }, "Ponte Gemini Edu (sem rede)"));
+        ajudaModelo.textContent = "Modo sem chave: nenhum modelo remoto \u00E9 consultado pela rede.";
+        status.textContent = "";
+        status.className = "status";
+        return;
+      }
       const endereco = enderecoDoServico(svc, url.value);
       // Ler `modelo.value` aqui não serve: o select é reescrito enquanto carrega
       // (e chegou a gravar "Buscando modelos..." como se fosse o modelo).
@@ -1370,9 +1672,10 @@ class App {
     const ajustarServico = (): Servico => {
       const svc = servico.value as Servico;
       const comp = svc === "compativel";
+      const ponteManual = svc === "ponte_manual";
       campoUrl.hidden = !comp;
-      // O aviso de política de dados vale para tudo que não é OpenRouter.
-      notaCompativel.hidden = svc === "openrouter";
+      // O aviso de política de dados vale para provedores de rede fora do OpenRouter.
+      notaCompativel.hidden = svc === "openrouter" || ponteManual;
       // Com catálogo (OpenRouter etc., ou compatível depois do Atualizar), o
       // select abre sempre a lista inteira. Sem catálogo no compatível — servidor
       // sem /models, ou ainda sem buscar — o nome continua digitável (input).
@@ -1875,6 +2178,7 @@ class App {
       texto(modeloAuxLivre, (c) => c.modeloAuxiliar),
       caixa(nomes, (c) => c.nomes),
       caixa(cnpj, (c) => c.cnpj),
+      caixa(ditadoVoz, (c) => Boolean(c.ditadoVoz)),
       caixa(guardar, (c) => c.guardar),
       caixa(emReais, (c) => c.reais),
       caixa(usarCache, (c) => c.cache),
@@ -1911,7 +2215,26 @@ class App {
           // Modo módulo: o serviço é o do órgão, sem endereço nem chave.
           this.modulo
             ? h("div", { class: "campo" }, h("label", {}, "Onde o agente pensa"), h("div", { class: "ajuda" }, LINHA_DO_ORGAO))
-            : h("div", { class: "campo" }, h("label", {}, "Onde o agente pensa"), servico, ajudaServico),
+            : h(
+                "div",
+                { class: "campo" },
+                h("label", {}, "Onde o agente pensa"),
+                servico,
+                ajudaServico,
+                h(
+                  "div",
+                  { class: "com-botao" },
+                  h(
+                    "button",
+                    {
+                      class: "plana",
+                      onclick: () => void this.ativarPonteManual(dlg),
+                    },
+                    icone("ponte", 14),
+                    "Usar sem chave (Monitor Local + Ponte Gemini Edu)",
+                  ),
+                ),
+              ),
           this.soNaExtensao(campoUrl),
           this.soNaExtensao(
             h(
@@ -1958,6 +2281,7 @@ class App {
             h("label", {}, "Privacidade"),
             h("label", { class: "linha-switch" }, nomes, h("span", {}, "Mascarar nomes de pessoas", h("small", {}, "Interessados e nomes ap\u00F3s \u201CSr.\u201D, \u201Crequerente\u201D, \u201Cfilho de\u201D..."))),
             h("label", { class: "linha-switch" }, cnpj, h("span", {}, "Mascarar tamb\u00E9m CNPJ", h("small", {}, "Empresas; CPF, e-mail e telefone s\u00E3o sempre mascarados."))),
+            h("label", { class: "linha-switch" }, ditadoVoz, h("span", {}, "Habilitar ditado por voz no painel (opcional)", h("small", {}, AVISO_PRIVACIDADE_DITADO))),
             h("div", { class: "nota" }, icone("escudo", 15), h("span", {}, PRIVACIDADE)),
           ),
           this.soNaExtensao(
@@ -2064,14 +2388,17 @@ class App {
       };
       const svc = servico.value as Servico;
       const comp = svc === "compativel";
+      const ponteManual = svc === "ponte_manual";
       const catalogo = svc === "openrouter";
-      const k = chave.value.trim();
+      const k = ponteManual ? "" : chave.value.trim();
       const enderecoLivre = comp ? normalizarUrl(url.value) : "";
       const endereco = enderecoDoServico(svc, enderecoLivre);
-      const m = campoModeloEhSelect(svc, catalogoCompativel, modeloOutro)
-        ? modelo.value || modeloAtual || SERVICOS[svc].modeloPadrao || MODELO_PADRAO
-        : modeloLivre.value.trim();
-      if (!k && !this.modulo) return erro("Informe a chave.");
+      const m = ponteManual
+        ? SERVICOS.ponte_manual.modeloPadrao || "gemini-edu-manual"
+        : campoModeloEhSelect(svc, catalogoCompativel, modeloOutro)
+          ? modelo.value || modeloAtual || SERVICOS[svc].modeloPadrao || MODELO_PADRAO
+          : modeloLivre.value.trim();
+      if (!k && !this.modulo && !ponteManual) return erro("Informe a chave.");
       if (comp && !/^https?:\/\//.test(endereco)) return erro("Informe o endere\u00E7o do servi\u00E7o (come\u00E7ando com https://).");
       if (!m) return erro(comp ? "Informe o nome do modelo no servi\u00E7o." : "Escolha o modelo.");
       const numeroDe = (e: HTMLInputElement, nome: string, min: number, max: number): number | undefined | null => {
@@ -2106,9 +2433,9 @@ class App {
       salvar.disabled = true;
       status.className = "status";
       status.textContent = "Conferindo...";
-      // Módulo: sem endereço a autorizar e sem chave (nem crédito) a conferir.
-      if (!catalogo && !this.modulo && !(await autorizarEndereco(endereco))) return erro("O navegador n\u00E3o autorizou o agente a falar com esse endere\u00E7o.");
-      const mudou = !this.modulo && (k !== this.config.chave || svc !== this.config.servico || enderecoLivre !== this.config.url);
+      // Módulo e Ponte manual: sem endereço a autorizar e sem chave (nem crédito) a conferir.
+      if (!catalogo && !this.modulo && !ponteManual && !(await autorizarEndereco(endereco))) return erro("O navegador n\u00E3o autorizou o agente a falar com esse endere\u00E7o.");
+      const mudou = !this.modulo && !ponteManual && (k !== this.config.chave || svc !== this.config.servico || enderecoLivre !== this.config.url);
       if (mudou) {
         const r = await conferirChave({ chave: k, servico: svc, url: endereco }).catch(() => ({ ok: false }));
         if (!r.ok) return erro(catalogo ? "A chave n\u00E3o foi aceita pelo OpenRouter." : `O ${SERVICOS[svc].nome.replace(/ \(.*\)$/, "")} n\u00E3o aceitou a chave${comp ? " (ou o endere\u00E7o est\u00E1 errado)" : ""}.`);
@@ -2128,7 +2455,8 @@ class App {
         limites: { conversa: Math.max(0, Number(limiteConversa.value) || 0), dia: Math.max(0, Number(limiteDia.value) || 0) },
         cache: usarCache.checked,
         memoria: usarMemoria.checked,
-        modeloAuxiliar: (campoModeloEhSelect(svc, catalogoCompativel) ? modeloAux.value : modeloAuxLivre.value).trim(),
+        modeloAuxiliar: ponteManual ? "" : (campoModeloEhSelect(svc, catalogoCompativel) ? modeloAux.value : modeloAuxLivre.value).trim(),
+        ditadoVoz: ditadoVoz.checked,
       });
       dlg.close();
     });
@@ -2836,9 +3164,17 @@ ${INSTRUCAO_FIGURAS_AUXILIAR}`,
     await chrome.storage.local.set({ [CHAVE_CONFIG]: this.config });
     // A configuração acompanha a conta do navegador; a chave do serviço, não.
     void espelharConfig(this.config);
+    this.ditado.definirHabilitado(Boolean(this.config.ditadoVoz));
+    this.elBtnDitado?.setAttribute(
+      "title",
+      this.config.ditadoVoz
+        ? "Ditado por voz (transcreve sem enviar)"
+        : "Ditado por voz (desligado \u2014 ative em Configura\u00E7\u00E3o \u2192 Privacidade)",
+    );
     this.refazerMotor();
     void this.atualizarCambio();
     this.redesenhar();
+    this.atualizarFronteira();
     this.elEntrada.focus();
   }
 
@@ -2952,6 +3288,11 @@ ${INSTRUCAO_FIGURAS_AUXILIAR}`,
     }
     this.elEntrada.value = "";
     this.elEntrada.style.height = "auto";
+    if (ehPonteManual(this.config)) {
+      await this.processarComandoLocalPonte(t);
+      this.estadoEnvio();
+      return;
+    }
     const emReais = (d: number) => d * (this.cambio?.valor ?? 5.5);
     // No módulo não há teto em reais (nem câmbio): o consumo é do órgão.
     const veredito = this.modulo ? null : cabeMaisUma(this.config.limites, emReais(this.uso.custo), await gastoDeHoje());
@@ -3058,7 +3399,7 @@ ${INSTRUCAO_FIGURAS_AUXILIAR}`,
     // "Failed to fetch" tanto é falta de rede quanto falta de autorização ao
     // endereço do serviço; conferir aqui separa os dois para quem for ajudar.
     // Órgão: o repasse é da mesma origem do SEI, não há permissão de host a conferir.
-    const alvo = this.config.servico === "orgao" ? "" : enderecoDoServico(this.config.servico, this.config.url);
+    const alvo = this.config.servico === "orgao" || ehPonteManual(this.config) ? "" : enderecoDoServico(this.config.servico, this.config.url);
     const acessoAoServico = alvo
       ? await chrome.permissions
           .contains({ origins: [`${new URL(alvo).origin}/*`] })
@@ -3140,28 +3481,45 @@ ${INSTRUCAO_FIGURAS_AUXILIAR}`,
 
   /** Tela de início: o que o agente faz, sugestões de pedido e o aviso de privacidade. */
   private boasVindas(): HTMLElement {
+    const modoPonte = ehPonteManual(this.config);
+    const comandosLocais = [
+      { rotulo: "Verificar caixa agora", descricao: "Roda o Monitor Local (0 bytes enviados) e detecta mudan\u00E7as", prompt: "verificar" },
+      { rotulo: "Resumo de alertas", descricao: "Lista prazos cr\u00EDticos, processos parados e novidades locais", prompt: "resumo" },
+      { rotulo: "Abrir Ponte Gemini Edu", descricao: "Monta o pacote anonimizado para copiar na IA institucional", prompt: "ponte" },
+    ];
     return h(
       "div",
       { class: "vazio" },
       marca(52),
       h("h2", {}, "O que fa\u00E7o no SEI por voc\u00EA?"),
-      h("p", {}, "Consulto processos e documentos, altero sigilo em lote, crio e escrevo documentos, marco, anoto e atribuo processos."),
+      h(
+        "p",
+        {},
+        modoPonte
+          ? "Modo sem chave ativo: monitoro a caixa do SEI localmente (0 bytes enviados) e preparo pacotes anonimizados para o Gemini Edu."
+          : "Consulto processos e documentos, altero sigilo em lote, crio e escrevo documentos, marco, anoto e atribuo processos.",
+      ),
       this.temIA()
         ? h(
             "div",
             { class: "sugestoes" },
-            ...sugestoesPara(this.tela).map((a) =>
+            ...(modoPonte ? comandosLocais : sugestoesPara(this.tela)).map((a) =>
               h(
                 "button",
                 { class: "sugestao", onclick: () => void this.enviar(a.prompt) },
-                h("span", { class: "badge" }, icone("faisca", 14)),
+                h("span", { class: "badge" }, icone(modoPonte ? "radar" : "faisca", 14)),
                 h("span", {}, h("b", {}, a.rotulo), h("small", {}, a.descricao)),
               ),
             ),
           )
         : this.modulo
           ? h("div", { class: "nota atencao" }, icone("alerta", 15), h("span", {}, MSG_SEM_IA_NO_ORGAO))
-          : h("button", { class: "primario", onclick: () => this.abrirConfig(true) }, "Configurar a chave do OpenRouter"),
+          : h(
+              "div",
+              { class: "atalho-sem-chave" },
+              h("button", { class: "primario", onclick: () => this.abrirConfig(true) }, "Configurar a chave do OpenRouter"),
+              h("button", { onclick: () => void this.ativarPonteManual() }, icone("ponte", 14), "Usar sem chave (Monitor Local + Ponte Gemini Edu)"),
+            ),
       h("div", { class: "nota" }, icone("escudo", 15), h("span", {}, PRIVACIDADE_CURTA)),
       h("div", { class: "nota atencao" }, icone("alerta", 15), h("span", {}, RESPONSABILIDADE)),
     );
