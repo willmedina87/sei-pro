@@ -13,71 +13,83 @@ import { h, icone, markdown } from "./dom";
 export type AbaPainel = "chat" | "monitor" | "ponte";
 
 export interface EstadoFronteiraDados {
-  modoPonteManual: boolean;
-  sigilososBloqueados: number;
-  restritosOmitidos: number;
-  mascaradosTotal: number;
-  bytesEnviados: number;
+  modoPonteManual?: boolean;
+  resumo?: ResumoVarredura | null;
+  sigilososBloqueados?: number;
+  restritosOmitidos?: number;
+  mascaradosTotal?: number;
+  bytesEnviados?: number;
 }
 
 export interface ControladorBarraFronteira {
+  el: HTMLElement;
   elemento: HTMLElement;
   atualizar(estado: EstadoFronteiraDados): void;
 }
 
 /**
  * Barra persistente de fronteira de dados (Data Boundary Bar): deixa visível o
- * tempo todo se há envio de rede, quantos sigilosos foram bloqueados e quantos
- * dados pessoais foram mascarados em RAM.
+ * tempo todo se há envio de rede, armazenamento local IndexedDB, modo Ponte
+ * Gemini Edu, quantos sigilosos foram bloqueados e quantos dados pessoais
+ * foram mascarados em RAM.
  */
-export function criarBarraFronteira(inicial: EstadoFronteiraDados): ControladorBarraFronteira {
+export function criarBarraFronteira(inicial: EstadoFronteiraDados = {}): ControladorBarraFronteira {
   const el = h("div", { class: "fronteira-dados", role: "status", "aria-live": "polite" });
 
-  const atualizar = (estado: EstadoFronteiraDados): void => {
-    const modoChip = estado.modoPonteManual
-      ? h("span", { class: "fronteira-chip local" }, icone("cadeado", 12), `${estado.bytesEnviados} bytes enviados \u00B7 100% local`)
-      : h("span", { class: "fronteira-chip" }, icone("escudo", 12), "Anonimiza\u00E7\u00E3o na fonte");
+  const atualizar = (estado: EstadoFronteiraDados = {}): void => {
+    const modoPonte = Boolean(estado.modoPonteManual);
+    const bytes = estado.bytesEnviados ?? 0;
+    const sigilosos = estado.sigilososBloqueados ?? estado.resumo?.sigilososBloqueados ?? 0;
+    const restritosOmitidos = estado.restritosOmitidos ?? 0;
+    const mascaradosTotal = estado.mascaradosTotal ?? 0;
 
-    const itens: Array<HTMLElement | null> = [
+    const modoChip = modoPonte
+      ? h("span", { class: "fronteira-chip local" }, icone("cadeado", 12), `Ponte Gemini Edu \u00B7 IndexedDB local \u00B7 ${bytes} bytes enviados`)
+      : h("span", { class: "fronteira-chip" }, icone("escudo", 12), "IndexedDB local \u00B7 Anonimiza\u00E7\u00E3o na fonte");
+
+    const itens: HTMLElement[] = [
       modoChip,
       h(
         "span",
         { class: "fronteira-chip sigilo", title: "Processos sigilosos nunca entram no monitor, no armazenamento local nem na Ponte." },
-        `${estado.sigilososBloqueados} sigiloso(s) bloqueado(s)`,
+        `${sigilosos} sigiloso(s) bloqueado(s)`,
       ),
-      estado.restritosOmitidos > 0
-        ? h("span", { class: "fronteira-chip restrito" }, `${estado.restritosOmitidos} restrito(s) omitido(s)`)
-        : null,
-      estado.mascaradosTotal > 0
-        ? h("span", { class: "fronteira-chip ram" }, `${estado.mascaradosTotal} dado(s) mascarado(s) em RAM`)
-        : null,
     ];
-    el.replaceChildren(...itens.filter((x): x is HTMLElement => Boolean(x)));
+    if (restritosOmitidos > 0) {
+      itens.push(h("span", { class: "fronteira-chip restrito" }, `${restritosOmitidos} restrito(s) omitido(s)`));
+    }
+    if (mascaradosTotal > 0) {
+      itens.push(h("span", { class: "fronteira-chip ram" }, `${mascaradosTotal} dado(s) mascarado(s) em RAM`));
+    }
+    el.replaceChildren(...itens);
   };
 
   atualizar(inicial);
-  return { elemento: el, atualizar };
+  return { el, elemento: el, atualizar };
 }
 
 export interface DadosMonitorUI {
-  resumo: ResumoVarredura | null;
-  snapshots: readonly SnapshotProcesso[];
-  alertas: readonly AlertaMonitor[];
+  resumo?: ResumoVarredura | null;
+  snapshots?: readonly SnapshotProcesso[];
+  alertas?: readonly AlertaMonitor[];
   executando?: boolean;
   falando?: boolean;
   erro?: string | null;
 }
 
 export interface OpcoesAbaMonitor {
-  aoVerificar: () => Promise<void>;
-  aoMarcarLido: (alertaId: string, lido: boolean) => Promise<void>;
+  aoVerificar: () => Promise<DadosMonitorUI | void> | DadosMonitorUI | void;
+  aoMarcarLido: (alertaId: string, lido: boolean) => Promise<void> | void;
   aoAbrirProcesso?: (protocolo: string) => void;
-  aoEnviarParaPonte: () => void;
+  aoEnviarParaPonte?: () => void;
+  aoAbrirPonte?: () => void;
   aoOuvirBriefing?: () => void;
+  aoOuvir?: () => void;
   ttsSuportado?: boolean;
 }
 
 export interface ControladorAbaMonitor {
+  el: HTMLElement;
   elemento: HTMLElement;
   atualizar(dados: DadosMonitorUI): void;
 }
@@ -101,23 +113,44 @@ function formatarHora(ms: number): string {
  * enviados), exibe KPIs, cartões `Antes -> Depois` e leva à Ponte Gemini Edu.
  */
 export function criarAbaMonitor(opcoes: OpcoesAbaMonitor): ControladorAbaMonitor {
+  const abrirPonte = opcoes.aoEnviarParaPonte ?? opcoes.aoAbrirPonte;
+  const ouvirBriefing = opcoes.aoOuvirBriefing ?? opcoes.aoOuvir;
+
+  let ultimoEstado: DadosMonitorUI = { resumo: null, snapshots: [], alertas: [] };
+
   const btnVerificar = h(
     "button",
-    { class: "primario monitor-btn-verificar", onclick: () => void opcoes.aoVerificar() },
+    {
+      class: "primario monitor-btn-verificar",
+      onclick: async () => {
+        try {
+          const retorno = await opcoes.aoVerificar();
+          if (retorno && typeof retorno === "object") {
+            atualizar(retorno);
+          }
+        } catch (e) {
+          atualizar({
+            ...ultimoEstado,
+            executando: false,
+            erro: e instanceof Error ? e.message : "Falha ao verificar a caixa do SEI.",
+          });
+        }
+      },
+    },
     icone("atualizar", 14),
     "Verificar agora",
   );
-  const btnOuvir = opcoes.ttsSuportado && opcoes.aoOuvirBriefing
+  const btnOuvir = (opcoes.ttsSuportado ?? Boolean(ouvirBriefing)) && ouvirBriefing
     ? h(
         "button",
-        { class: "monitor-btn-ouvir", title: "Ouvir resumo em voz alta (local)", onclick: () => opcoes.aoOuvirBriefing?.() },
+        { class: "monitor-btn-ouvir", title: "Ouvir resumo em voz alta (local)", onclick: () => ouvirBriefing() },
         icone("altoFalante", 14),
         "Ouvir briefing",
       )
     : null;
   const btnPonte = h(
     "button",
-    { class: "primario monitor-btn-ponte", onclick: () => opcoes.aoEnviarParaPonte() },
+    { class: "primario monitor-btn-ponte", onclick: () => abrirPonte?.() },
     icone("ponte", 14),
     "Montar pacote na Ponte Gemini Edu",
   );
@@ -154,6 +187,11 @@ export function criarAbaMonitor(opcoes: OpcoesAbaMonitor): ControladorAbaMonitor
     );
 
   const atualizar = (dados: DadosMonitorUI): void => {
+    ultimoEstado = dados;
+    const snapshots = dados.snapshots ?? [];
+    const alertas = dados.alertas ?? [];
+    const resumo = dados.resumo ?? null;
+
     btnVerificar.disabled = Boolean(dados.executando);
     btnVerificar.replaceChildren(
       icone("atualizar", 14),
@@ -174,36 +212,36 @@ export function criarAbaMonitor(opcoes: OpcoesAbaMonitor): ControladorAbaMonitor
       elErro.replaceChildren();
     }
 
-    elMeta.textContent = dados.resumo
-      ? `\u00DAltima varredura \u00E0s ${formatarHora(dados.resumo.executadaEm)} \u00B7 ${dados.resumo.totalInspecionados} inspecionado(s)`
+    elMeta.textContent = resumo
+      ? `\u00DAltima varredura \u00E0s ${formatarHora(resumo.executadaEm)} \u00B7 ${resumo.totalInspecionados} inspecionado(s)`
       : "Nenhuma varredura feita nesta sess\u00E3o ainda.";
 
-    const alertasAbertos = dados.alertas.filter((a) => !a.lido);
+    const alertasAbertos = alertas.filter((a) => !a.lido);
     const prazosCriticos = alertasAbertos.filter(
       (a) => a.tipo === "prazo_critico" || a.tipo === "prazo_vencido",
     ).length;
-    const sigilososBloqueados = dados.resumo?.sigilososBloqueados ?? 0;
+    const sigilososBloqueados = resumo?.sigilososBloqueados ?? 0;
 
     elKpis.replaceChildren(
-      kpi("Monitorados", dados.snapshots.length),
+      kpi("Monitorados", snapshots.length),
       kpi("Alertas novos", alertasAbertos.length, alertasAbertos.length > 0 ? "alerta" : ""),
       kpi("Prazos cr\u00EDticos", prazosCriticos, prazosCriticos > 0 ? "critico" : ""),
       kpi("Sigilosos bloq.", sigilososBloqueados, "sigilo"),
     );
 
-    if (!dados.alertas.length) {
+    if (!alertas.length) {
       elLista.replaceChildren(
         h(
           "div",
           { class: "monitor-vazio" },
           icone("radar", 24),
-          h("p", {}, dados.resumo ? "Nenhuma mudan\u00E7a pendente desde o \u00FAltimo snapshot." : "Clique em \u201CVerificar agora\u201D para capturar o estado atual da sua caixa no SEI."),
+          h("p", {}, resumo ? "Nenhuma mudan\u00E7a pendente desde o \u00FAltimo snapshot." : "Clique em \u201CVerificar agora\u201D para capturar o estado atual da sua caixa no SEI."),
         ),
       );
       return;
     }
 
-    const ordenados = [...dados.alertas].sort((a, b) => {
+    const ordenados = [...alertas].sort((a, b) => {
       if (a.lido !== b.lido) return a.lido ? 1 : -1;
       const peso = { alta: 0, media: 1, info: 2 };
       if (peso[a.severidade] !== peso[b.severidade]) return peso[a.severidade] - peso[b.severidade];
@@ -254,26 +292,31 @@ export function criarAbaMonitor(opcoes: OpcoesAbaMonitor): ControladorAbaMonitor
     );
   };
 
-  return { elemento: raiz, atualizar };
+  return { el: raiz, elemento: raiz, atualizar };
+}
+
+export interface DadosPonteUI {
+  snapshots: readonly SnapshotProcesso[];
+  alertas: readonly AlertaMonitor[];
+  resumo?: ResumoVarredura | null;
+  sigilososBloqueados?: number;
+  nomes?: boolean;
+  cnpj?: boolean;
 }
 
 export interface OpcoesAbaPonte {
   sessao: SessaoPonteManual;
-  obterDados: () => {
-    snapshots: readonly SnapshotProcesso[];
-    alertas: readonly AlertaMonitor[];
-    sigilososBloqueados: number;
-    nomes: boolean;
-    cnpj: boolean;
-  };
+  obterDados?: () => DadosPonteUI;
   aoAbrirProcesso?: (protocolo: string) => void;
   aoMudarEstado?: (pacote: PacotePonteManual | null) => void;
   copiarTexto?: (texto: string) => Promise<boolean>;
 }
 
 export interface ControladorAbaPonte {
+  el: HTMLElement;
   elemento: HTMLElement;
-  atualizarPacote(): PacotePonteManual;
+  atualizar(dados?: DadosPonteUI): PacotePonteManual;
+  atualizarPacote(dados?: DadosPonteUI): PacotePonteManual;
   obterPacoteAtual(): PacotePonteManual | null;
 }
 
@@ -284,7 +327,7 @@ async function copiarPadrao(texto: string): Promise<boolean> {
       return true;
     }
   } catch {
-    /* fallback indisponível */
+    /* fallback indisponível ou negado */
   }
   return false;
 }
@@ -296,6 +339,7 @@ async function copiarPadrao(texto: string): Promise<boolean> {
  */
 export function criarAbaPonte(opcoes: OpcoesAbaPonte): ControladorAbaPonte {
   let pacoteAtual: PacotePonteManual | null = null;
+  let dadosManuais: DadosPonteUI | null = null;
   const copiar = opcoes.copiarTexto ?? copiarPadrao;
 
   const chkRestritos = h("input", { type: "checkbox", class: "switch" });
@@ -321,7 +365,12 @@ export function criarAbaPonte(opcoes: OpcoesAbaPonte): ControladorAbaPonte {
       class: "primario ponte-btn-copiar",
       onclick: async () => {
         const p = pacoteAtual ?? atualizarPacote();
-        const ok = await copiar(p.textoSeguro);
+        let ok = false;
+        try {
+          ok = await copiar(p.textoSeguro);
+        } catch {
+          ok = false;
+        }
         elStatusCopia.textContent = ok
           ? "Pacote anonimizado copiado. Cole no Gemini Edu."
           : "N\u00E3o foi poss\u00EDvel copiar automaticamente; selecione o texto acima.";
@@ -406,14 +455,16 @@ export function criarAbaPonte(opcoes: OpcoesAbaPonte): ControladorAbaPonte {
     "Limpar mapa da RAM",
   );
 
-  const atualizarPacote = (): PacotePonteManual => {
-    const dados = opcoes.obterDados();
+  const atualizarPacote = (dadosArg?: DadosPonteUI): PacotePonteManual => {
+    if (dadosArg) dadosManuais = dadosArg;
+    const dados = dadosManuais ?? opcoes.obterDados?.() ?? { snapshots: [], alertas: [] };
+    const sigilososBloqueados = dados.sigilososBloqueados ?? dados.resumo?.sigilososBloqueados ?? 0;
     const pacote = opcoes.sessao.montarPacote(dados.snapshots, dados.alertas, {
       incluirRestritos: chkRestritos.checked,
       anonimizar: true,
-      opcoesAnonimizacao: { nomes: dados.nomes, cnpj: dados.cnpj },
+      opcoesAnonimizacao: { nomes: dados.nomes !== false, cnpj: Boolean(dados.cnpj) },
       objetivo: inputObjetivo.value,
-      sigilososBloqueados: dados.sigilososBloqueados,
+      sigilososBloqueados,
     });
     pacoteAtual = pacote;
     elPrevia.textContent = pacote.textoSeguro;
@@ -480,9 +531,19 @@ export function criarAbaPonte(opcoes: OpcoesAbaPonte): ControladorAbaPonte {
     ),
   );
 
+  // Renderiza a prévia inicial imediatamente se já houver dados disponíveis.
+  if (opcoes.obterDados) {
+    atualizarPacote();
+  }
+
   return {
+    el: raiz,
     elemento: raiz,
+    atualizar: atualizarPacote,
     atualizarPacote,
     obterPacoteAtual: () => pacoteAtual,
   };
 }
+
+/** Alias explícito para a aba Ponte Gemini Edu. */
+export const criarAbaPonteGemini = criarAbaPonte;

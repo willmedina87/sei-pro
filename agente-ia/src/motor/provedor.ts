@@ -327,9 +327,9 @@ export function normalizarUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
 
-/** Serviços que o seletor oferece: o "orgao" só existe no modo módulo. */
+/** Serviços que o seletor oferece: o "orgao" só existe no modo módulo, onde a Ponte manual fica oculta. */
 export function servicosOferecidos(modulo: boolean = modoModulo()): Array<[Servico, ServicoInfo]> {
-  return (Object.entries(SERVICOS) as Array<[Servico, ServicoInfo]>).filter(([id]) => modulo || id !== "orgao");
+  return (Object.entries(SERVICOS) as Array<[Servico, ServicoInfo]>).filter(([id]) => (modulo ? id !== "ponte_manual" : id !== "orgao"));
 }
 
 const base = (o: { servico?: Servico; url?: string }) => (o.servico === "orgao" ? baseDoOrgao() : enderecoDoServico(o.servico ?? "openrouter", o.url));

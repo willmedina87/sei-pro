@@ -225,8 +225,15 @@ export class SessaoPonteManual {
     }
     this.pseudonimos = mapa;
 
-    const proteger = (texto: string): string =>
-      mapa ? mapa.anonimizar(texto) : texto;
+    const limparAssinaturaInline = (texto: string): string =>
+      texto
+        .replace(/Documento assinado eletronicamente por[\s\S]*?(?:c[\u00F3o]digo\s+CRC\s+[A-Za-z0-9]+|c[\u00F3o]digo\s+verificador\s+[A-Za-z0-9]+)\.?\s*/gi, "")
+        .replace(/c[\u00F3o]digo\s+verificador\s+[A-Za-z0-9]+(?:\s+e\s+o\s+c[\u00F3o]digo\s+CRC\s+[A-Za-z0-9]+)?/gi, "[ASSINATURA_OMITIDA]");
+
+    const proteger = (texto: string): string => {
+      const semAss = limparAssinaturaInline(texto);
+      return mapa ? mapa.anonimizar(semAss) : semAss;
+    };
 
     // 3. Montagem do bloco de dados (protegido) separado das instruções fixas.
     const blocosDados: string[] = [];

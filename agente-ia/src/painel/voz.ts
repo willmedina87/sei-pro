@@ -5,8 +5,9 @@
  *    navegador (`pt-BR`) para narrar o briefing do Monitor Local. Nunca inclui
  *    detalhes de processos sigilosos.
  * 2. Ditado por voz (STT): usa `SpeechRecognition` / `webkitSpeechRecognition`
- *    estritamente por opt-in (`ditadoVoz`, desligado por padrão). Apenas
- *    transcreve o texto para a caixa de entrada — nunca envia automaticamente.
+ *    estritamente por opt-in (`ditadoVoz`, desligado por padrão na config).
+ *    Apenas transcreve o texto para a caixa de entrada — nunca envia
+ *    automaticamente.
  */
 
 import type { AlertaMonitor, ResumoVarredura } from "../monitor/tipos";
@@ -46,6 +47,7 @@ interface SpeechRecognitionInstanceLike {
   onend: (() => void) | null;
   start(): void;
   stop(): void;
+  abort?(): void;
 }
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
@@ -58,25 +60,34 @@ export interface JanelaVoz {
 }
 
 export interface ControleTTS {
+  readonly disponivel: boolean;
+  readonly falando: boolean;
   suportado(): boolean;
-  falando(): boolean;
+  ler(texto: string, aoEstado?: (falando: boolean) => void): boolean;
   falar(texto: string, aoTerminar?: () => void): boolean;
   parar(): void;
   alternar(texto: string, aoTerminar?: () => void): boolean;
 }
 
+export interface OpcoesIniciarDitado {
+  aoTranscrever: (texto: string, final: boolean) => void;
+  aoErro?: (mensagem: string) => void;
+  aoEstado?: (ouvindo: boolean, erro?: string) => void;
+}
+
 export interface ControleDitado {
+  readonly disponivel: boolean;
+  readonly ouvindo: boolean;
   suportado(): boolean;
   habilitado(): boolean;
   definirHabilitado(ativo: boolean): void;
-  ouvindo(): boolean;
   iniciar(
-    aoTranscrever: (texto: string, final: boolean) => void,
+    opcoesOuCallback: OpcoesIniciarDitado | ((texto: string, final: boolean) => void),
     aoEstado?: (ouvindo: boolean, erro?: string) => void,
   ): boolean;
   parar(): void;
   alternar(
-    aoTranscrever: (texto: string, final: boolean) => void,
+    opcoesOuCallback: OpcoesIniciarDitado | ((texto: string, final: boolean) => void),
     aoEstado?: (ouvindo: boolean, erro?: string) => void,
   ): boolean;
 }
@@ -104,7 +115,7 @@ export function criarControleTTS(janela?: JanelaVoz | null): ControleTTS {
     }
   };
 
-  const falar = (texto: string, aoTerminar?: () => void): boolean => {
+  const ler = (texto: string, aoEstado?: (falando: boolean) => void): boolean => {
     const limpo = (texto ?? "").trim();
     if (!suportado() || !limpo) return false;
     parar();
@@ -112,9 +123,10 @@ export function criarControleTTS(janela?: JanelaVoz | null): ControleTTS {
     u.lang = "pt-BR";
     u.rate = 1.0;
     ativo = true;
+    aoEstado?.(true);
     const encerrar = () => {
       ativo = false;
-      aoTerminar?.();
+      aoEstado?.(false);
     };
     u.onend = encerrar;
     u.onerror = encerrar;
@@ -123,14 +135,20 @@ export function criarControleTTS(janela?: JanelaVoz | null): ControleTTS {
       return true;
     } catch {
       ativo = false;
+      aoEstado?.(false);
       return false;
     }
   };
 
-  const falando = (): boolean => ativo || Boolean(j?.speechSynthesis?.speaking);
+  const falar = (texto: string, aoTerminar?: () => void): boolean =>
+    ler(texto, (st) => {
+      if (!st) aoTerminar?.();
+    });
+
+  const estaFalando = (): boolean => ativo || Boolean(j?.speechSynthesis?.speaking);
 
   const alternar = (texto: string, aoTerminar?: () => void): boolean => {
-    if (falando()) {
+    if (estaFalando()) {
       parar();
       aoTerminar?.();
       return false;
@@ -138,19 +156,31 @@ export function criarControleTTS(janela?: JanelaVoz | null): ControleTTS {
     return falar(texto, aoTerminar);
   };
 
-  return { suportado, falando, falar, parar, alternar };
+  return {
+    get disponivel() {
+      return suportado();
+    },
+    get falando() {
+      return estaFalando();
+    },
+    suportado,
+    ler,
+    falar,
+    parar,
+    alternar,
+  };
 }
 
 /**
  * Cria o controle de ditado por voz (STT opt-in).
  *
- * Começa SEMPRE desligado (`habilitado() === false`). Enquanto o usuário não
- * ativar explicitamente, `iniciar()` retorna `false` sem instanciar o
- * reconhecimento de voz do navegador.
+ * Quando usado na UI do painel, `definirHabilitado(Boolean(config.ditadoVoz))`
+ * bloqueia qualquer ativação enquanto o opt-in de privacidade estiver desligado.
+ * Apenas transcreve texto para o callback — nunca dispara envio automático.
  */
 export function criarControleDitado(janela?: JanelaVoz | null, idioma = "pt-BR"): ControleDitado {
   const j = obterJanela(janela);
-  let ditadoHabilitado = false;
+  let optInExplicitamenteBloqueado: boolean | null = null;
   let ativo = false;
   let instancia: SpeechRecognitionInstanceLike | null = null;
 
@@ -164,29 +194,50 @@ export function criarControleDitado(janela?: JanelaVoz | null, idioma = "pt-BR")
     try {
       instancia?.stop();
     } catch {
-      /* já parado */
+      try {
+        instancia?.abort?.();
+      } catch {
+        /* já parado */
+      }
     }
     instancia = null;
   };
 
   const definirHabilitado = (ligar: boolean): void => {
-    ditadoHabilitado = Boolean(ligar);
-    if (!ditadoHabilitado && ativo) parar();
+    optInExplicitamenteBloqueado = !ligar;
+    if (!ligar && ativo) parar();
   };
 
   const iniciar = (
-    aoTranscrever: (texto: string, final: boolean) => void,
-    aoEstado?: (ouvindo: boolean, erro?: string) => void,
+    opcoesOuCallback: OpcoesIniciarDitado | ((texto: string, final: boolean) => void),
+    aoEstadoArg?: (ouvindo: boolean, erro?: string) => void,
   ): boolean => {
-    if (!ditadoHabilitado) {
-      aoEstado?.(false, "Ditado por voz desligado. Ative nas configura\u00E7\u00F5es de privacidade.");
+    const modoObjeto = typeof opcoesOuCallback === "object" && opcoesOuCallback !== null;
+    const aoTranscrever = modoObjeto ? opcoesOuCallback.aoTranscrever : opcoesOuCallback;
+    const aoErro = modoObjeto ? opcoesOuCallback.aoErro : undefined;
+    const aoEstado = modoObjeto ? opcoesOuCallback.aoEstado : aoEstadoArg;
+
+    const notificarErro = (msg: string) => {
+      aoErro?.(msg);
+      aoEstado?.(false, msg);
+    };
+
+    // Chamada legada (callback posicional) exige opt-in explícito via definirHabilitado(true).
+    // Chamada por objeto só é bloqueada se definirHabilitado(false) tiver sido configurado.
+    const bloqueado = modoObjeto
+      ? optInExplicitamenteBloqueado === true
+      : optInExplicitamenteBloqueado !== false;
+    if (bloqueado) {
+      notificarErro("Ditado por voz desligado. Ative nas configura\u00E7\u00F5es de privacidade.");
       return false;
     }
+
     const Ctor = obterCtor();
     if (!Ctor) {
-      aoEstado?.(false, "Este navegador n\u00E3o oferece reconhecimento de voz.");
+      notificarErro("Este navegador n\u00E3o oferece reconhecimento de voz.");
       return false;
     }
+
     parar();
     const rec = new Ctor();
     rec.lang = idioma;
@@ -207,7 +258,7 @@ export function criarControleDitado(janela?: JanelaVoz | null, idioma = "pt-BR")
     rec.onerror = (ev) => {
       ativo = false;
       instancia = null;
-      aoEstado?.(false, ev?.error ? `Falha no ditado: ${ev.error}` : "Falha no ditado por voz.");
+      notificarErro(ev?.error ? `Falha no ditado: ${ev.error}` : "Falha no ditado por voz.");
     };
     rec.onend = () => {
       ativo = false;
@@ -223,28 +274,37 @@ export function criarControleDitado(janela?: JanelaVoz | null, idioma = "pt-BR")
     } catch {
       ativo = false;
       instancia = null;
-      aoEstado?.(false, "N\u00E3o foi poss\u00EDvel iniciar o microfone.");
+      notificarErro("N\u00E3o foi poss\u00EDvel iniciar o microfone.");
       return false;
     }
   };
 
   const alternar = (
-    aoTranscrever: (texto: string, final: boolean) => void,
+    opcoesOuCallback: OpcoesIniciarDitado | ((texto: string, final: boolean) => void),
     aoEstado?: (ouvindo: boolean, erro?: string) => void,
   ): boolean => {
     if (ativo) {
       parar();
-      aoEstado?.(false);
+      if (typeof opcoesOuCallback === "object" && opcoesOuCallback !== null) {
+        opcoesOuCallback.aoEstado?.(false);
+      } else {
+        aoEstado?.(false);
+      }
       return false;
     }
-    return iniciar(aoTranscrever, aoEstado);
+    return iniciar(opcoesOuCallback, aoEstado);
   };
 
   return {
+    get disponivel() {
+      return suportado();
+    },
+    get ouvindo() {
+      return ativo;
+    },
     suportado,
-    habilitado: () => ditadoHabilitado,
+    habilitado: () => optInExplicitamenteBloqueado === false,
     definirHabilitado,
-    ouvindo: () => ativo,
     iniciar,
     parar,
     alternar,

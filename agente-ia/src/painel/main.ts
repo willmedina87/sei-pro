@@ -896,7 +896,7 @@ class App {
       snapshots: this.monitorSnapshots,
       alertas: this.monitorAlertas,
       executando: this.monitorExecutando,
-      falando: this.tts.falando(),
+      falando: this.tts.falando,
       erro: this.monitorErro,
     });
     this.atualizarFronteira();
